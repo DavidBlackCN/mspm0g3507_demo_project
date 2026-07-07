@@ -1,61 +1,166 @@
-## MSPM0G3507 项目模板
+# MSPM0G3507 电赛信号题基础项目
 
-本例程使用 `arm-none-eabi-gcc` 编译器，如果你没有安装编译器，在打开工程后插件会给出提示，按照提示安装编译器即可。
+本仓库是面向电赛信号题的 MSPM0G3507 基础固件项目。当前目标开发板是立创天猛星 MSPM0G3507，不是旧 README 中提到的模板板卡。
 
-默认例程是 hello world
+当前固件入口是 DAC8830 验证 demo：通过 DAC8830 模块让 OUTA 输出低频正弦波，OUTB 保持 0 mV。项目中同时保留了 UART/VOFA 输出、AD9833 控制、ADC+DMA 采样和 Q15 FFT 分析等已移植模块，方便后续组合成完整信号题方案。
 
-这个例程将在 UART0 以 9600bps 的波特率持续打印 `hello world` 字符串
+## 硬件目标
 
-> 注意：本例程使用 `WeAct Studio MSPM0G3507 Core Board` 进行测试
+```text
+开发板:   立创天猛星 MSPM0G3507
+MCU:      TI MSPM0G3507, Cortex-M0+
+当前时钟: SYSOSC base, SysConfig 输出为 32 MHz
+工具链:   arm-none-eabi-gcc, EIDE 工程
+SDK 风格: TI DriverLib / SysConfig 生成初始化代码
+```
 
-![](./docs/board.png)
+## 当前固件行为
 
-### 文档下载
+复位后，[source/hello_world.c](source/hello_world.c) 执行：
 
-> MCU文档较大因此不随模板附带，请自行下载
+```c
+SYSCFG_DL_init();
+DAC8830Demo_Init();
 
-数据手册：[https://www.ti.com.cn/cn/lit/ds/symlink/mspm0g3507.pdf?ts=1754261459667](https://www.ti.com.cn/cn/lit/ds/symlink/mspm0g3507.pdf?ts=1754261459667)
+while (1) {
+    DAC8830Demo_Process();
+}
+```
 
-参考手册：[https://www.ti.com.cn/cn/lit/ug/slau846b/slau846b.pdf?ts=1754316524554&ref_url=https%253A%252F%252Fwww.ti.com.cn%252Fproduct%252Fcn%252FMSPM0G3507](https://www.ti.com.cn/cn/lit/ug/slau846b/slau846b.pdf?ts=1754316524554&ref_url=https%253A%252F%252Fwww.ti.com.cn%252Fproduct%252Fcn%252FMSPM0G3507)
+串口期望输出：
 
-### 调试
+```text
+dac8830 demo boot
+dac8830 OUTA sine +/-5000mV, OUTB 0mV
+```
 
-> 需安装 cortex-debug 插件，无需做任何设置
+如果 DAC8830 模块硬件量程设置为 `±10 V`，示波器上应看到：
 
-#### 使用 JLink
+```text
+OUTA: 约 -5 V 到 +5 V 的低频正弦，频率约 15 Hz
+OUTB: 约 0 V
+```
 
-安装 JLink v8.xx 版本，可以使用插件的安装实用工具功能直接安装。（也可自行下载安装最新JLink，然后修改插件设置：`EIDE.JLink.InstallDirectory`）
+正弦频率故意设置得很低，便于示波器观察。
 
-使用 JLink 连接 `GND, SWCLK, SWDIO` 引脚，然后使用 typec 线连接板子的usb口，板子自带 usb 转串口，连好后会出现一个串口设备
+## 项目结构
 
-一切就绪后，将调试配置更改到 `Debug: JLink` （调试配置本模板中已经自带，无需自行编写），按下 F5 启动调试
+```text
+source/API/   应用层 demo 和任务流程编排
+source/BLL/   业务/数据格式化层，例如 UART 文本输出、FFT 摘要输出
+source/FML/   MCU 外设和算法层，例如 UART、ADC、FFT
+source/HDL/   外部芯片驱动和软件 SPI 驱动
+libraries/    模板中保留的 TI 设备头文件和 DriverLib 源码
+examples/     SDK 示例参考，当前固件不使用
+```
 
-下载安装 `ms-vscode.vscode-serial-monitor` 串口插件，可以查看 hello world 打印
+分层约定：
 
-![](./docs/debug.png)
+```text
+API: 决定当前固件运行哪个 demo 或任务
+BLL: 负责数据格式化、串口输出格式、频谱摘要等业务级逻辑
+FML: 封装 MSPM0 片上外设和可复用算法
+HDL: 封装 AD9833、DAC8830 等外部芯片
+```
 
-### 使用其他例程
+## 主要模块
 
-`examples` 目录下存放的有外设例程，需要使用 `LaunchPad` 开发板
+| 模块 | 文件 | 当前状态 |
+| --- | --- | --- |
+| UART 输出 | `FML/USART_FML.*`, `BLL/USART_BLL.*` | 可用，UART0 阻塞发送 |
+| UART/VOFA 软件正弦 | `API/WaveDemo_API.*` | 保留用于 VOFA 验证 |
+| AD9833 DDS | `HDL/MySPI.*`, `HDL/AD9833.*`, `API/AD9833Demo_API.*` | 已移植，之前验证过 1 kHz 正弦 |
+| ADC 帧采样 | `FML/ADC_FML.*`, `BLL/ADC_BLL.*`, `API/ADC_API.*` | 已实现单帧采样 |
+| FFT 频谱 | `FML/FFT_FML.*`, `BLL/FFT_BLL.*` | CMSIS-DSP Q15 1024 点 CFFT |
+| DAC8830 输出 | `HDL/DAC8830_SPI.*`, `HDL/DAC8830.*`, `API/DAC8830Demo_API.*` | 当前激活 demo，OUTA 正弦 |
 
-打开 `Eide Msys Bash` 终端，如下：
+## 引脚表
 
-![](./docs/eidemsysbash.png)
+### UART0
 
-执行 `./usedemo.sh <例程文件夹名字>` 这会覆盖 source 目录下的内容，切换到例程源码
+```text
+PA10 / UART0 TX -> USB-TTL RX 或板载 CH340 RXD
+PA11 / UART0 RX <- USB-TTL TX 或板载 CH340 TXD
+GND             -> GND
+串口参数         -> 115200 8N1
+```
 
-执行 `./usedemo.sh list` 列出所有可用的例程切换命令
+### ADC 输入
 
-然后执行编译即可生成二进制程序文件
+```text
+PA25 / ADC0 C2 -> 待测模拟信号
+GND            -> 信号地
+输入范围        -> 0 V 到 3.3 V
+```
 
-比如，执行 `./usedemo.sh adc12_single_conversion` 即可切换到 ADC单次转换 例程
+### AD9833 软件 SPI
 
-### 使用自己的开发板
+```text
+PB6 -> AD9833 FSYNC / CS
+PB7 -> AD9833 DIN / SDA
+PB8 -> AD9833 SCLK / SCK
+GND -> AD9833 GND
+VCC -> 按模块要求供电
+```
 
-你可能需要使用 ti 的 syscfgtools 工具来生成 `.syscfg` 文件，请下载并安装 [syscfg tools](https://www.ti.com.cn/tool/cn/SYSCONFIG#downloads) 并安装到默认位置：c 盘根目录
+### DAC8830 软件 SPI
 
-如果你有现成的 `.syscfg`，请放置到项目根目录下，
+```text
+PB9  -> DAC8830 CS1
+PB10 -> DAC8830 CS2
+PB11 -> DAC8830 SDI
+PB12 -> DAC8830 SCLK
+GND  -> DAC8830 GND
+VCC  -> 按模块要求供电
+```
 
-然后打开 `Eide Msys Bash` 终端，在其中执行 `./syscfg <你的.syscfg的路径>`，比如：
+当前 DAC8830 软件换算默认模块硬件量程为 `±10 V`。如果模块跳线帽选择了其他量程，需要同步修改 `source/HDL/DAC8830.h` 中的电压换算宏。
 
-`./syscfg.sh ./empty_mspm0g3507.syscfg` 这将调用你刚刚安装的 syscfg 工具并完成配置代码的生成，外设初始化代码将被生成到 source 目录下
+## 构建
+
+可以使用 EIDE 的 `Debug` 目标构建，也可以直接运行：
+
+```powershell
+& "c:\Users\DavidBlackCN\.vscode\extensions\cl.eide-3.27.2\res\tools\win32\unify_builder\unify_builder.exe" -p build\Debug\builder.params --no-color
+```
+
+主要产物：
+
+```text
+build/Debug/MSPM0G3507.hex
+```
+
+已知情况：EIDE 后置任务使用 `cp` 复制 ELF，在 Windows 下可能失败；该失败发生在 hex 生成之后，不影响烧录 `MSPM0G3507.hex`。
+
+## 切换当前 demo
+
+当前运行入口由 `source/hello_world.c` 决定。切换 demo 时，只替换 API 头文件和 init/process 调用即可：
+
+```c
+// DAC8830 正弦输出
+DAC8830Demo_Init();
+DAC8830Demo_Process();
+
+// ADC 原始波形 + FFT 单帧分析
+ADC_API_Init();
+ADC_API_Process();
+
+// AD9833 固定 1 kHz 输出
+AD9833Demo_Init();
+
+// UART/VOFA 软件正弦
+WaveDemo_Init();
+WaveDemo_Process();
+```
+
+除非正在做集成验证，否则主循环中只保留一个激活 demo。
+
+## 文档
+
+继续开发前建议先阅读：
+
+```text
+GUIDE.md   当前项目开发指南和扩展规则
+STATUS.md  当前状态、验证记录和下一步任务
+```
+

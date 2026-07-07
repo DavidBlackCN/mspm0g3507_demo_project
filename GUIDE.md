@@ -1,0 +1,273 @@
+# MSPM0G3507 信号题项目开发指南
+
+本文档说明当前 MSPM0G3507 信号题基础项目的结构、模块职责和后续开发规则。项目目标板是立创天猛星 MSPM0G3507。
+
+## 1. 项目目标
+
+本项目是电赛信号题方向的模块化固件基础工程。当前重点不是一次性完成最终题目，而是先把可观测、可复用的基础模块跑通，再逐步集成。
+
+当前已有模块：
+
+```text
+UART 文本输出，可用于串口监视器和 VOFA
+AD9833 外部 DDS，软件 SPI 控制
+DAC8830 外部 DAC，软件 SPI 控制
+ADC0 定时触发采样，TIMER_0 事件 + DMA CH0
+CMSIS-DSP Q15 1024 点 FFT 频谱分析
+```
+
+当前激活固件：
+
+```text
+DAC8830 demo: OUTA 输出正弦波，OUTB 保持 0 mV
+```
+
+## 2. 分层规则
+
+保留现有四层目录结构：
+
+```text
+source/API/   应用层 demo 和任务流程编排
+source/BLL/   业务/数据格式化层
+source/FML/   MCU 外设和算法层
+source/HDL/   外部芯片驱动和底层软件总线
+```
+
+各层职责：
+
+```text
+API 调用 BLL/FML/HDL，组合成一个可运行 demo 或任务。
+BLL 负责采样数据、频谱数据、串口文本等业务级格式化。
+FML 负责 MSPM0 片上外设和算法实现。
+HDL 负责外部芯片和它们专用的软件 SPI 引脚。
+```
+
+原则：API/BLL 层尽量不要直接散落 TI DriverLib 调用；片上外设放在 FML，外部芯片放在 HDL。
+
+## 3. 主入口规则
+
+当前激活 demo 由 `source/hello_world.c` 选择。虽然文件名仍叫 `hello_world.c`，但它已经不是 hello-world 示例。
+
+当前入口：
+
+```c
+#include "API/DAC8830Demo_API.h"
+#include "ti_msp_dl_config.h"
+
+int main(void)
+{
+    SYSCFG_DL_init();
+    DAC8830Demo_Init();
+
+    while (1) {
+        DAC8830Demo_Process();
+    }
+}
+```
+
+切换 demo 时，只修改 API 头文件和 init/process 调用。不要删除暂时不用的模块。
+
+## 4. 硬件初始化现状
+
+当前 `source/ti_msp_dl_config.c` 和 `source/ti_msp_dl_config.h` 是 SysConfig 风格的初始化文件。它们目前配置了：
+
+```text
+CPU 时钟: 32 MHz SYSOSC base 配置
+UART0:    PA10 TX, PA11 RX, 115200 8N1
+TIMER_0:  TIMG0 周期事件发布者
+ADC12_0:  ADC0 C2 / PA25, 12 bit, VDDA 参考
+DMA_CH0:  ADC0 结果搬运到 SRAM 帧缓冲区
+LED:      PB22
+```
+
+当前调试阶段没有启用低功耗 standby 策略，目的是避免 SWD/MEM-AP 访问异常。
+
+## 5. UART 和 VOFA
+
+相关文件：
+
+```text
+source/FML/USART_FML.c
+source/FML/USART_FML.h
+source/BLL/USART_BLL.c
+source/BLL/USART_BLL.h
+```
+
+UART 当前使用 `DL_UART_Main_transmitDataBlocking()` 阻塞发送。
+
+串口参数：
+
+```text
+115200 8N1
+PA10 / UART0 TX
+PA11 / UART0 RX
+```
+
+VOFA 友好的数值输出格式：
+
+```text
+1.23456\r\n
+```
+
+`WaveDemo_API` 保留为纯 UART 软件正弦输出 demo，可用于验证串口和 VOFA 显示链路。
+
+## 6. AD9833 使用说明
+
+相关文件：
+
+```text
+source/HDL/MySPI.c
+source/HDL/MySPI.h
+source/HDL/AD9833.c
+source/HDL/AD9833.h
+source/API/AD9833Demo_API.c
+```
+
+默认接线：
+
+```text
+PB6 -> AD9833 FSYNC / CS
+PB7 -> AD9833 DIN / SDA
+PB8 -> AD9833 SCLK / SCK
+```
+
+当前参数：
+
+```c
+#define AD9833_FCLK_HZ (10000000.0f)
+```
+
+如果 AD9833 模块晶振不是 10 MHz，必须修改 `AD9833_FCLK_HZ`，否则输出频率会不准。
+
+`AD9833Demo_API` 会配置固定 1 kHz 正弦输出。当前主入口没有激活它。
+
+## 7. DAC8830 使用说明
+
+相关文件：
+
+```text
+source/HDL/DAC8830_SPI.c
+source/HDL/DAC8830_SPI.h
+source/HDL/DAC8830.c
+source/HDL/DAC8830.h
+source/API/DAC8830Demo_API.c
+```
+
+默认接线：
+
+```text
+PB9  -> DAC8830 CS1
+PB10 -> DAC8830 CS2
+PB11 -> DAC8830 SDI
+PB12 -> DAC8830 SCLK
+```
+
+驱动写入 16 bit、MSB first 的数据帧。`DAC8830_SetVoltageMvA/B/Both()` 会把毫伏值换算成 16 bit DAC 码值。
+
+当前软件默认量程：
+
+```text
+-10000 mV -> code 0
+0 mV      -> 中间码
++10000 mV -> code 65535
+```
+
+这个换算对应 DAC8830 模块硬件设置为 `±10 V`。如果模块跳线帽选择了其他量程，需要修改 `source/HDL/DAC8830.h`：
+
+```c
+#define DAC8830_RANGE_MV
+#define DAC8830_SHIFT_MV
+#define DAC8830_MIN_MV
+#define DAC8830_MAX_MV
+```
+
+常见量程示例：
+
+```text
+0 到 5 V:     RANGE=5000,  SHIFT=0,     MIN=0,      MAX=5000
+0 到 10 V:    RANGE=10000, SHIFT=0,     MIN=0,      MAX=10000
+-5 到 +5 V:   RANGE=10000, SHIFT=5000,  MIN=-5000,  MAX=5000
+-10 到 +10 V: RANGE=20000, SHIFT=10000, MIN=-10000, MAX=10000
+```
+
+当前激活 demo 输出：
+
+```text
+OUTA: 64 点查表正弦，每点约 1 ms，幅度 ±5000 mV
+OUTB: 0 mV
+频率: 约 15 Hz，实际值会受软件 SPI 开销影响
+```
+
+## 8. ADC 采样说明
+
+相关文件：
+
+```text
+source/FML/ADC_FML.c
+source/FML/ADC_FML.h
+source/BLL/ADC_BLL.c
+source/BLL/ADC_BLL.h
+source/API/ADC_API.c
+source/API/ADC_API.h
+```
+
+当前参数：
+
+```text
+ADC 输入:    ADC0 C2 / PA25
+分辨率:      12 bit
+参考电压:    VDDA，代码中按 3.3 V 处理
+帧长度:      1024 点
+采样率:      2 MSPS
+触发源:      TIMG0 事件
+DMA:         CH0, ADCMEM0 -> SRAM
+```
+
+`ADC_API` 执行单帧采样，采样完成后打印原始电压，再执行 FFT 并打印频谱和摘要，然后停止。
+
+UART 无法实时承载 2 MSPS 连续数据流。打印必须发生在采样停止之后。
+
+## 9. FFT 说明
+
+相关文件：
+
+```text
+source/FML/FFT_FML.c
+source/FML/FFT_FML.h
+source/BLL/FFT_BLL.c
+source/BLL/FFT_BLL.h
+```
+
+当前实现：
+
+```text
+CMSIS-DSP Q15 CFFT
+FFT 长度: 1024
+频谱长度: 512
+Hanning 窗
+FFT 前去均值
+主峰和第二峰检测
+主峰 bin 使用三点抛物线插值
+```
+
+MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不够，应优先考虑：
+
+```text
+降低 FFT 点数
+对固定频点使用 Goertzel 算法
+减少 UART 调试输出
+用编译开关控制调试打印
+```
+
+## 10. 新功能开发流程
+
+建议按这个顺序添加新功能：
+
+1. 先用一个小 API demo 验证外设或算法。
+2. 把引脚定义集中放在对应 HDL/FML 头文件中。
+3. 上电打印简短 UART boot 行，方便确认当前固件入口。
+4. 构建并确认 `build/Debug/MSPM0G3507.hex` 已重新生成。
+5. 把测试现象和接线更新到 `STATUS.md`。
+
+在新模块通过 UART、VOFA、示波器或逻辑分析仪验证之前，不要急着把它混入最终 ADC/FFT/DAC 集成流程。
+
