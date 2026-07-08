@@ -4,9 +4,81 @@
 
 int16_t DAC8830_ZeroCode[2] = {0, 0};
 
+static DAC8830_OutputMode gDac8830OutputMode = DAC8830_OUTPUT_BIPOLAR_10V;
+static DAC8830_RangeMv gDac8830RangeMv = {
+    DAC8830_BIPOLAR_10V_MIN_MV,
+    DAC8830_BIPOLAR_10V_MAX_MV
+};
+
 void DAC8830_Init(void)
 {
     DAC8830_SPI_GPIO_Init();
+}
+
+void DAC8830_SetOutputMode(DAC8830_OutputMode mode)
+{
+    gDac8830OutputMode = mode;
+
+    switch (mode) {
+    case DAC8830_OUTPUT_BIPOLAR_5V:
+        DAC8830_SetRangeMv(DAC8830_BIPOLAR_5V_MIN_MV,
+                            DAC8830_BIPOLAR_5V_MAX_MV);
+        break;
+    case DAC8830_OUTPUT_UNIPOLAR_5V:
+        DAC8830_SetRangeMv(DAC8830_UNIPOLAR_5V_MIN_MV,
+                            DAC8830_UNIPOLAR_5V_MAX_MV);
+        break;
+    case DAC8830_OUTPUT_UNIPOLAR_10V:
+        DAC8830_SetRangeMv(DAC8830_UNIPOLAR_10V_MIN_MV,
+                            DAC8830_UNIPOLAR_10V_MAX_MV);
+        break;
+    case DAC8830_OUTPUT_BIPOLAR_10V:
+    default:
+        gDac8830OutputMode = DAC8830_OUTPUT_BIPOLAR_10V;
+        DAC8830_SetRangeMv(DAC8830_BIPOLAR_10V_MIN_MV,
+                            DAC8830_BIPOLAR_10V_MAX_MV);
+        break;
+    }
+}
+
+DAC8830_OutputMode DAC8830_GetOutputMode(void)
+{
+    return gDac8830OutputMode;
+}
+
+void DAC8830_SetRangeMv(int32_t minMv, int32_t maxMv)
+{
+    if (maxMv <= minMv) {
+        return;
+    }
+
+    gDac8830RangeMv.minMv = minMv;
+    gDac8830RangeMv.maxMv = maxMv;
+}
+
+DAC8830_RangeMv DAC8830_GetRangeMv(void)
+{
+    return gDac8830RangeMv;
+}
+
+void DAC8830_SelectBipolar10V(void)
+{
+    DAC8830_SetOutputMode(DAC8830_OUTPUT_BIPOLAR_10V);
+}
+
+void DAC8830_SelectBipolar5V(void)
+{
+    DAC8830_SetOutputMode(DAC8830_OUTPUT_BIPOLAR_5V);
+}
+
+void DAC8830_SelectUnipolar5V(void)
+{
+    DAC8830_SetOutputMode(DAC8830_OUTPUT_UNIPOLAR_5V);
+}
+
+void DAC8830_SelectUnipolar10V(void)
+{
+    DAC8830_SetOutputMode(DAC8830_OUTPUT_UNIPOLAR_10V);
 }
 
 void DAC8830_WriteChannelA(uint16_t code)
@@ -26,26 +98,32 @@ void DAC8830_WriteBoth(uint16_t code)
 
 uint16_t DAC8830_VoltageMvToCode(int32_t voltageMv, int16_t zeroCode)
 {
-    int32_t shiftedMv;
+    int32_t spanMv;
+    int32_t scaledMv;
     uint32_t code;
 
-    if (voltageMv > DAC8830_MAX_MV) {
-        voltageMv = DAC8830_MAX_MV;
-    } else if (voltageMv < DAC8830_MIN_MV) {
-        voltageMv = DAC8830_MIN_MV;
+    if (voltageMv > gDac8830RangeMv.maxMv) {
+        voltageMv = gDac8830RangeMv.maxMv;
+    } else if (voltageMv < gDac8830RangeMv.minMv) {
+        voltageMv = gDac8830RangeMv.minMv;
     }
 
-    shiftedMv = voltageMv + DAC8830_SHIFT_MV - (int32_t) zeroCode;
-    if (shiftedMv <= 0L) {
+    spanMv = gDac8830RangeMv.maxMv - gDac8830RangeMv.minMv;
+    scaledMv = voltageMv - gDac8830RangeMv.minMv - (int32_t) zeroCode;
+    if (scaledMv <= 0L) {
         return 0U;
     }
-    if (shiftedMv >= DAC8830_RANGE_MV) {
+    if (scaledMv >= spanMv) {
         return (uint16_t) DAC8830_CODE_MAX;
     }
 
-    code = ((uint32_t) shiftedMv * DAC8830_CODE_MAX +
-            ((uint32_t) DAC8830_RANGE_MV / 2UL)) /
-           (uint32_t) DAC8830_RANGE_MV;
+    code = ((uint32_t) scaledMv * DAC8830_CODE_STEPS +
+            ((uint32_t) spanMv / 2UL)) /
+           (uint32_t) spanMv;
+    if (code > DAC8830_CODE_MAX) {
+        code = DAC8830_CODE_MAX;
+    }
+
     return (uint16_t) code;
 }
 

@@ -6,6 +6,7 @@
 
 #define DAC8830_DEMO_TABLE_LEN       (64U)
 #define DAC8830_DEMO_SAMPLE_DELAY_MS (1U)
+#define DAC8830_DEMO_OUTPUT_MODE     (DAC8830_OUTPUT_BIPOLAR_10V)
 #define DAC8830_DEMO_AMPLITUDE_MV    (5000L)
 
 static const int16_t gDac8830SineTable[DAC8830_DEMO_TABLE_LEN] = {
@@ -32,6 +33,7 @@ void DAC8830Demo_Init(void)
 {
     (void) Usart_Send_Computer("dac8830 demo boot\r\n");
     DAC8830_Init();
+    DAC8830_SetOutputMode(DAC8830_DEMO_OUTPUT_MODE);
     DAC8830_SetVoltageMvB(0L);
     gDac8830SineIndex = 0U;
     (void) Usart_Send_Computer("dac8830 OUTA sine +/-5000mV, OUTB 0mV\r\n");

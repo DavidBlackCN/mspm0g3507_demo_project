@@ -154,7 +154,7 @@ FFT second=<...>
 
 ## DAC8830 状态说明
 
-当前软件电压换算默认 `±10 V` 输出量程：
+当前 DAC8830 驱动默认 `±10 V` 输出模式，电压换算如下：
 
 ```text
 -10000 mV -> code 0
@@ -162,13 +162,23 @@ FFT second=<...>
 +10000 mV -> code 65535
 ```
 
-实际模拟输出范围由 DAC8830 模块硬件量程配置决定。如果跳线帽选择了 `0~5 V`、`0~10 V` 或 `±5 V`，需要先修改 `source/HDL/DAC8830.h`，再使用毫伏接口。
+实际模拟输出范围由 DAC8830 模块硬件跳线和 VREF 决定。现在软件已提供模式切换接口，不需要再手改 `RANGE/SHIFT/MIN/MAX` 宏：
+
+```c
+DAC8830_SelectBipolar10V();   // -10000 到 +10000 mV
+DAC8830_SelectBipolar5V();    // -5000 到 +5000 mV
+DAC8830_SelectUnipolar5V();   // 0 到 4096 mV，满量程跟 VREF
+DAC8830_SelectUnipolar10V();  // 0 到 8192 mV
+```
+
+如果实测模块 VREF 或放大倍数不同，可用 `DAC8830_SetRangeMv(minMv, maxMv)` 覆盖当前软件量程。
 
 当前 demo 常量：
 
 ```text
 DAC8830_DEMO_TABLE_LEN       = 64
 DAC8830_DEMO_SAMPLE_DELAY_MS = 1
+DAC8830_DEMO_OUTPUT_MODE     = DAC8830_OUTPUT_BIPOLAR_10V
 DAC8830_DEMO_AMPLITUDE_MV    = 5000
 ```
 

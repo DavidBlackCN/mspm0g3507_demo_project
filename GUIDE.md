@@ -164,7 +164,7 @@ PB12 -> DAC8830 SCLK
 
 驱动写入 16 bit、MSB first 的数据帧。`DAC8830_SetVoltageMvA/B/Both()` 会把毫伏值换算成 16 bit DAC 码值。
 
-当前软件默认量程：
+当前软件默认输出模式仍是 `±10 V`，毫伏接口换算如下：
 
 ```text
 -10000 mV -> code 0
@@ -172,23 +172,34 @@ PB12 -> DAC8830 SCLK
 +10000 mV -> code 65535
 ```
 
-这个换算对应 DAC8830 模块硬件设置为 `±10 V`。如果模块跳线帽选择了其他量程，需要修改 `source/HDL/DAC8830.h`：
+驱动已经支持 DAC8830 模块的四种常用跳线模式。硬件跳线改变后，软件应同步选择对应模式，再使用 `DAC8830_SetVoltageMvA/B/Both()`：
 
 ```c
-#define DAC8830_RANGE_MV
-#define DAC8830_SHIFT_MV
-#define DAC8830_MIN_MV
-#define DAC8830_MAX_MV
+DAC8830_SetOutputMode(DAC8830_OUTPUT_BIPOLAR_10V);
+DAC8830_SetOutputMode(DAC8830_OUTPUT_BIPOLAR_5V);
+DAC8830_SetOutputMode(DAC8830_OUTPUT_UNIPOLAR_5V);
+DAC8830_SetOutputMode(DAC8830_OUTPUT_UNIPOLAR_10V);
 ```
 
-常见量程示例：
+也可以使用更短的快捷函数：
+
+```c
+DAC8830_SelectBipolar10V();
+DAC8830_SelectBipolar5V();
+DAC8830_SelectUnipolar5V();
+DAC8830_SelectUnipolar10V();
+```
+
+当前内置模式对应的毫伏量程：
 
 ```text
-0 到 5 V:     RANGE=5000,  SHIFT=0,     MIN=0,      MAX=5000
-0 到 10 V:    RANGE=10000, SHIFT=0,     MIN=0,      MAX=10000
--5 到 +5 V:   RANGE=10000, SHIFT=5000,  MIN=-5000,  MAX=5000
--10 到 +10 V: RANGE=20000, SHIFT=10000, MIN=-10000, MAX=10000
+DAC8830_OUTPUT_BIPOLAR_10V:  -10000 到 +10000 mV
+DAC8830_OUTPUT_BIPOLAR_5V:   -5000 到 +5000 mV
+DAC8830_OUTPUT_UNIPOLAR_5V:  0 到 4096 mV
+DAC8830_OUTPUT_UNIPOLAR_10V: 0 到 8192 mV
 ```
+
+注意：`+5 V` 跳线模式表示模块单极性供电/输出模式，DAC8830 实际满量程仍跟 VREF 走；当前模板按常见 VREF=4096 mV 处理，不再按 5000 mV 算码值。如果实测模块 VREF 或放大倍数不同，可用 `DAC8830_SetRangeMv(minMv, maxMv)` 覆盖软件量程。
 
 当前激活 demo 输出：
 
