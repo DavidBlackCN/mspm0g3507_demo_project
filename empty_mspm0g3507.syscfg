@@ -11,6 +11,34 @@
 const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");
 const ProjectConfig = scripting.addModule("/ti/project_config/ProjectConfig");
 const UART   = scripting.addModule("/ti/driverlib/UART", {}, false);
+const GPIO   = scripting.addModule("/ti/driverlib/GPIO", {}, false);
+const TIMER  = scripting.addModule("/ti/driverlib/TIMER", {}, false);
+const ADC12  = scripting.addModule("/ti/driverlib/ADC12", {}, false);
+const CAPTURE = scripting.addModule("/ti/driverlib/CAPTURE", {}, false);
+
+const divider9 = system.clockTree["UDIV"];
+divider9.divideValue = 2;
+
+const gate7 = system.clockTree["MFCLKGATE"];
+gate7.enable = true;
+
+const multiplier2 = system.clockTree["PLL_QDIV"];
+multiplier2.multiplyValue = 4;
+
+const mux4 = system.clockTree["EXHFMUX"];
+mux4.inputSelect = "EXHFMUX_XTAL";
+
+const mux8 = system.clockTree["HSCLKMUX"];
+mux8.inputSelect = "HSCLKMUX_SYSPLL0";
+
+const mux12 = system.clockTree["SYSPLLMUX"];
+mux12.inputSelect = "zSYSPLLMUX_HFCLK";
+
+const pinFunction4 = system.clockTree["HFXT"];
+pinFunction4.inputFreq = 40;
+pinFunction4.enable = true;
+pinFunction4.HFXTStartup = 10;
+pinFunction4.HFCLKMonitor = true;
 
 /**
  * Write custom configuration values to the imported modules.
@@ -18,13 +46,77 @@ const UART   = scripting.addModule("/ti/driverlib/UART", {}, false);
 
 const Board = scripting.addModule("/ti/driverlib/Board", {}, false);
 const UART1 = UART.addInstance();
+const GPIO1 = GPIO.addInstance();
+const TIMER1 = TIMER.addInstance();
+const TIMER2 = TIMER.addInstance();
+const ADC121 = ADC12.addInstance();
+const CAPTURE1 = CAPTURE.addInstance();
 
 ProjectConfig.deviceSpin = "MSPM0G3507";
 
 UART1.$name = "UART_0";
 UART1.peripheral.$assign = "UART0";
-UART1.targetBaudRate = 9600;
+UART1.targetBaudRate = 115200;
 UART1.enableFIFO = false;
 UART1.enabledInterrupts = ["RX"];
 UART1.peripheral.rxPin.$assign = "PA11";
 UART1.peripheral.txPin.$assign = "PA10";
+
+GPIO1.$name = "GPIO_LEDS";
+GPIO1.associatedPins[0].$name = "USER_LED_1";
+GPIO1.associatedPins[0].assignedPort = "PORTB";
+GPIO1.associatedPins[0].assignedPin = "22";
+GPIO1.associatedPins[0].initialValue = "SET";
+
+TIMER1.$name = "TIMER_0";
+TIMER1.timerMode = "PERIODIC";
+TIMER1.timerPeriod = "500 ns";
+TIMER1.event1PublisherChannel = 1;
+TIMER1.event1ControllerInterruptEn = ["ZERO_EVENT"];
+TIMER1.peripheral.$assign = "TIMG0";
+
+TIMER2.$name = "FREQ_GATE";
+TIMER2.timerMode = "PERIODIC";
+TIMER2.timerClkPrescale = 160;
+TIMER2.timerPeriod = "100 ms";
+TIMER2.interrupts = ["ZERO"];
+TIMER2.peripheral.$assign = "TIMG7";
+
+ADC121.$name = "ADC12_0";
+ADC121.repeatMode = true;
+ADC121.adcMem0chansel = "DL_ADC12_INPUT_CHAN_2";
+ADC121.sampleTime0 = "62.5 ns";
+ADC121.powerDownMode = "DL_ADC12_POWER_DOWN_MODE_MANUAL";
+ADC121.trigSrc = "DL_ADC12_TRIG_SRC_EVENT";
+ADC121.subChanID = 1;
+ADC121.configureDMA = true;
+ADC121.sampCnt = 1;
+ADC121.enabledDMATriggers = ["DL_ADC12_DMA_MEM0_RESULT_LOADED"];
+ADC121.enabledInterrupts = ["DL_ADC12_INTERRUPT_DMA_DONE"];
+ADC121.peripheral.$assign = "ADC0";
+ADC121.peripheral.adcPin2.$assign = "PA25";
+ADC121.DMA_CHANNEL.peripheral.$assign = "DMA_CH0";
+ADC121.DMA_CHANNEL.$name = "DMA_CH0";
+ADC121.DMA_CHANNEL.addressMode = "f2b";
+ADC121.DMA_CHANNEL.srcLength = "HALF_WORD";
+ADC121.DMA_CHANNEL.dstLength = "HALF_WORD";
+ADC121.DMA_CHANNEL.transferMode = "FULL_CH_REPEAT_SINGLE";
+
+CAPTURE1.$name = "FREQ_CAPTURE";
+CAPTURE1.ccIndex = 3;
+CAPTURE1.timerClkPrescale = 256;
+CAPTURE1.timerPeriod = "209.7152 ms";
+CAPTURE1.interrupts = ["CC3_DN", "ZERO"];
+CAPTURE1.peripheral.$assign = "TIMA0";
+CAPTURE1.peripheral.ccp3Pin.$assign = "PA12";
+
+SYSCTL.forceDefaultClkConfig = true;
+SYSCTL.clockTreeEn = true;
+
+pinFunction4.peripheral.$suggestSolution = "SYSCTL";
+pinFunction4.peripheral.hfxInPin.$suggestSolution = "PA5";
+pinFunction4.peripheral.hfxOutPin.$suggestSolution = "PA6";
+GPIO1.associatedPins[0].pin.$suggestSolution = "PB22";
+Board.peripheral.$suggestSolution = "DEBUGSS";
+Board.peripheral.swclkPin.$suggestSolution = "PA20";
+Board.peripheral.swdioPin.$suggestSolution = "PA19";

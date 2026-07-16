@@ -2,14 +2,14 @@
 
 本仓库是面向电赛信号题的 MSPM0G3507 基础固件项目。当前目标开发板是立创天猛星 MSPM0G3507，不是旧 README 中提到的模板板卡。
 
-当前固件入口是 DAC8830 验证 demo：通过 DAC8830 模块让 OUTA 输出低频正弦波，OUTB 保持 0 mV。项目中同时保留了 UART/VOFA 输出、AD9833 控制、ADC+DMA 采样和 Q15 FFT 分析等已移植模块，方便后续组合成完整信号题方案。
+当前固件入口是 PA12 方波测频 demo，测量结果通过 UART0 持续打印。DAC8830、UART/VOFA、AD9833、ADC+DMA 和 Q15 FFT 等模块仍保留在工程中，但主任务不运行这些 demo。
 
 ## 硬件目标
 
 ```text
 开发板:   立创天猛星 MSPM0G3507
 MCU:      TI MSPM0G3507, Cortex-M0+
-当前时钟: SYSOSC base, SysConfig 输出为 32 MHz
+当前时钟: 板载 40 MHz HFXT + SYSPLL，CPUCLK 80 MHz
 工具链:   arm-none-eabi-gcc, EIDE 工程
 SDK 风格: TI DriverLib / SysConfig 生成初始化代码
 ```
@@ -20,28 +20,20 @@ SDK 风格: TI DriverLib / SysConfig 生成初始化代码
 
 ```c
 SYSCFG_DL_init();
-DAC8830Demo_Init();
+Frequency_API_Init();
 
 while (1) {
-    DAC8830Demo_Process();
+    Frequency_API_Process();
 }
 ```
 
-串口期望输出：
+串口输出示例：
 
 ```text
-dac8830 demo boot
-dac8830 OUTA sine +/-5000mV, OUTB 0mV
+frequency demo boot, input=PA12
+frequency=1000.000 Hz mode=capture
+frequency=100000.000 Hz mode=gated
 ```
-
-如果 DAC8830 模块硬件量程设置为 `±10 V`，示波器上应看到：
-
-```text
-OUTA: 约 -5 V 到 +5 V 的低频正弦，频率约 15 Hz
-OUTB: 约 0 V
-```
-
-正弦频率故意设置得很低，便于示波器观察。
 
 ## 项目结构
 
@@ -72,7 +64,9 @@ HDL: 封装 AD9833、DAC8830 等外部芯片
 | AD9833 DDS | `HDL/MySPI.*`, `HDL/AD9833.*`, `API/AD9833Demo_API.*` | 已移植，之前验证过 1 kHz 正弦 |
 | ADC 帧采样 | `FML/ADC_FML.*`, `BLL/ADC_BLL.*`, `API/ADC_API.*` | 已实现单帧采样 |
 | FFT 频谱 | `FML/FFT_FML.*`, `BLL/FFT_BLL.*` | CMSIS-DSP Q15 1024 点 CFFT |
-| DAC8830 输出 | `HDL/DAC8830_SPI.*`, `HDL/DAC8830.*`, `API/DAC8830Demo_API.*` | 当前激活 demo，OUTA 正弦 |
+| DAC8830 输出 | `HDL/DAC8830_SPI.*`, `HDL/DAC8830.*`, `API/DAC8830Demo_API.*` | 已保留，当前主任务不运行 |
+| ADS8688 采集 | `HDL/ADS8688.*`, `API/ADS8688Demo_API.*` | 已移植软件 SPI 驱动，支持 8 通道自动扫描和手动通道读取 |
+| 方波测频 | `FML/Frequency_FML.*`, `BLL/Frequency_BLL.*`, `API/Frequency_API.*` | 当前激活 demo，PA12 输入并通过 UART 打印 |
 
 ## 引脚表
 
@@ -92,6 +86,20 @@ PA25 / ADC0 C2 -> 待测模拟信号
 GND            -> 信号地
 输入范围        -> 0 V 到 3.3 V
 ```
+
+### 方波测频输入
+
+```text
+PA12 / TIMA0 CCP3 <- 0 V 到 3.3 V 方波
+GND               -> 信号源 GND
+范围              -> 1 Hz 到 1 MHz
+低/中频输出步进     -> 0.5 Hz
+高频输出步进        -> 10 Hz
+```
+
+PA12 必须输入满足 MSPM0 数字 IO 电平要求的方波；不得直接接入负电压、5 V 方波或模拟高压信号。低/中频模式采用 TIMA0 上升沿时间捕获，TIMA0 时钟为 312.5 kHz。高频模式切换 TIMA0 到 80 MHz 后进行边沿计数，由 TIMG7 提供 100 ms 基础门控，并对最近 10 个窗口进行连续滑动统计；有效测量窗为 1 s，但仍每 100 ms 更新一次结果。
+
+测频时基来自板载 40 MHz HFXT，而不是内部 SYSOSC。烧录时钟配置变更后的固件后应执行一次系统复位或按下开发板复位键，确保 PLL 时钟树完整生效。
 
 ### AD9833 软件 SPI
 
@@ -116,6 +124,21 @@ VCC  -> 按模块要求供电
 
 当前 DAC8830 软件换算默认模块硬件量程为 `±10 V`。如果模块跳线帽选择了其他量程，需要同步修改 `source/HDL/DAC8830.h` 中的电压换算宏。
 
+### ADS8688 软件 SPI
+
+```text
+PB13 -> ADS8688 DAISY / SDO-1
+PB14 -> ADS8688 SDO
+PB15 -> ADS8688 SDI
+PB16 -> ADS8688 SCLK
+PB17 -> ADS8688 nCS
+PB18 -> ADS8688 RST/PD
+GND  -> ADS8688 GND
+VCC  -> 按 ADS8688 模块要求供电，并确认逻辑电平兼容 MSPM0
+```
+
+默认 ADS8688 demo 会退出所有通道低功耗、使能 CH0-CH7，并把所有通道量程设为 `0.625*Vref`。如果实际接线不同，集中修改 `source/HDL/ADS8688.h` 顶部引脚宏即可。
+
 ## 构建
 
 可以使用 EIDE 的 `Debug` 目标构建，也可以直接运行：
@@ -132,6 +155,11 @@ build/Debug/MSPM0G3507.hex
 
 已知情况：EIDE 后置任务使用 `cp` 复制 ELF，在 Windows 下可能失败；该失败发生在 hex 生成之后，不影响烧录 `MSPM0G3507.hex`。
 
+项目内置 DriverLib 版本早于当前 SysConfig 生成代码，已在
+`libraries/ti/driverlib/m0p/sysctl/dl_sysctl_mspm0g1x0x_g3x0x.h`
+回补 MSPM0 SDK 2.10 的内联 API `DL_SYSCTL_enableSYSPLL()`，供
+`SYSPLL_ERR_01` 规避代码使用。重新运行 SysConfig 不会覆盖该兼容修改。
+
 ## 切换当前 demo
 
 当前运行入口由 `source/hello_world.c` 决定。切换 demo 时，只替换 API 头文件和 init/process 调用即可：
@@ -147,6 +175,19 @@ ADC_API_Process();
 
 // AD9833 固定 1 kHz 输出
 AD9833Demo_Init();
+
+// ADS8688 8 通道自动扫描，串口打印 raw code
+ADS8688Demo_Init();
+ADS8688Demo_Process();
+
+// PA12 方波频率测量，可与当前 DAC demo 后台并行
+Frequency_API_Init();
+Frequency_API_Process();
+
+Frequency_API_Result frequency;
+if (Frequency_API_GetResult(&frequency) && frequency.valid) {
+    // frequency.frequencyMilliHz / 1000.0 为 Hz
+}
 
 // UART/VOFA 软件正弦
 WaveDemo_Init();

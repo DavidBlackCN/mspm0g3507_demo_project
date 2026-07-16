@@ -34,13 +34,13 @@
  *  ============ ti_msp_dl_config.h =============
  *  Configured MSPM0 DriverLib module declarations
  *
- *  DO NOT EDIT - This file is generated for the LP_MSPM0G3507
+ *  DO NOT EDIT - This file is generated for the MSPM0G350X
  *  by the SysConfig tool.
  */
 #ifndef ti_msp_dl_config_h
 #define ti_msp_dl_config_h
 
-#define CONFIG_LP_MSPM0G3507
+#define CONFIG_MSPM0G350X
 #define CONFIG_MSPM0G3507
 
 #if defined(__ti_version__) || defined(__TI_COMPILER_VERSION__)
@@ -73,8 +73,34 @@ extern "C" {
 #define POWER_STARTUP_DELAY                                                (16)
 
 
+#define GPIO_HFXT_PORT                                                     GPIOA
+#define GPIO_HFXIN_PIN                                             DL_GPIO_PIN_5
+#define GPIO_HFXIN_IOMUX                                         (IOMUX_PINCM10)
+#define GPIO_HFXOUT_PIN                                            DL_GPIO_PIN_6
+#define GPIO_HFXOUT_IOMUX                                        (IOMUX_PINCM11)
+#define CPUCLK_FREQ                                                     80000000
+/* Defines for SYSPLL_ERR_01 Workaround */
+/* Represent 1.000 as 1000 */
+#define FLOAT_TO_INT_SCALE                                               (1000U)
+#define FCC_EXPECTED_RATIO                                                  2000
+#define FCC_UPPER_BOUND                       (FCC_EXPECTED_RATIO * (1 + 0.003))
+#define FCC_LOWER_BOUND                       (FCC_EXPECTED_RATIO * (1 - 0.003))
 
-#define CPUCLK_FREQ                                                     32000000
+bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
+
+
+/* Defines for FREQ_CAPTURE */
+#define FREQ_CAPTURE_INST                                                (TIMA0)
+#define FREQ_CAPTURE_INST_IRQHandler                            TIMA0_IRQHandler
+#define FREQ_CAPTURE_INST_INT_IRQN                              (TIMA0_INT_IRQn)
+#define FREQ_CAPTURE_INST_LOAD_VALUE                                    (65535U)
+/* GPIO defines for channel 3 */
+#define GPIO_FREQ_CAPTURE_C3_PORT                                          GPIOA
+#define GPIO_FREQ_CAPTURE_C3_PIN                                  DL_GPIO_PIN_12
+#define GPIO_FREQ_CAPTURE_C3_IOMUX                               (IOMUX_PINCM34)
+#define GPIO_FREQ_CAPTURE_C3_IOMUX_FUNC              IOMUX_PINCM34_PF_TIMA0_CCP3
+
+
 
 
 
@@ -82,14 +108,19 @@ extern "C" {
 #define TIMER_0_INST                                                     (TIMG0)
 #define TIMER_0_INST_IRQHandler                                 TIMG0_IRQHandler
 #define TIMER_0_INST_INT_IRQN                                   (TIMG0_INT_IRQn)
-#define TIMER_0_INST_LOAD_VALUE                                            (15U)
+#define TIMER_0_INST_LOAD_VALUE                                            (19U)
 #define TIMER_0_INST_PUB_0_CH                                                (1)
+/* Defines for FREQ_GATE */
+#define FREQ_GATE_INST                                                   (TIMG7)
+#define FREQ_GATE_INST_IRQHandler                               TIMG7_IRQHandler
+#define FREQ_GATE_INST_INT_IRQN                                 (TIMG7_INT_IRQn)
+#define FREQ_GATE_INST_LOAD_VALUE                                       (49999U)
 
 
 
 /* Defines for UART_0 */
 #define UART_0_INST                                                        UART0
-#define UART_0_INST_FREQUENCY                                           32000000
+#define UART_0_INST_FREQUENCY                                           40000000
 #define UART_0_INST_IRQHandler                                  UART0_IRQHandler
 #define UART_0_INST_INT_IRQN                                      UART0_INT_IRQn
 #define GPIO_UART_0_RX_PORT                                                GPIOA
@@ -101,8 +132,10 @@ extern "C" {
 #define GPIO_UART_0_IOMUX_RX_FUNC                      IOMUX_PINCM22_PF_UART0_RX
 #define GPIO_UART_0_IOMUX_TX_FUNC                      IOMUX_PINCM21_PF_UART0_TX
 #define UART_0_BAUD_RATE                                                (115200)
-#define UART_0_IBRD_32_MHZ_115200_BAUD                                     (17)
-#define UART_0_FBRD_32_MHZ_115200_BAUD                                     (23)
+#define UART_0_IBRD_40_MHZ_115200_BAUD                                      (21)
+#define UART_0_FBRD_40_MHZ_115200_BAUD                                      (45)
+
+
 
 
 
@@ -116,6 +149,9 @@ extern "C" {
 #define ADC12_0_INST_SUB_CH                                                  (1)
 #define GPIO_ADC12_0_C2_PORT                                               GPIOA
 #define GPIO_ADC12_0_C2_PIN                                       DL_GPIO_PIN_25
+#define GPIO_ADC12_0_IOMUX_C2                                    (IOMUX_PINCM55)
+#define GPIO_ADC12_0_IOMUX_C2_FUNC                (IOMUX_PINCM55_PF_UNCONNECTED)
+
 
 
 /* Defines for DMA_CH0 */
@@ -126,9 +162,10 @@ extern "C" {
 /* Port definition for Pin Group GPIO_LEDS */
 #define GPIO_LEDS_PORT                                                   (GPIOB)
 
-/* Defines for USER_LED_1: GPIOB.22 with pinCMx 50 */
+/* Defines for USER_LED_1: GPIOB.22 with pinCMx 50 on package pin 21 */
 #define GPIO_LEDS_USER_LED_1_PIN                                (DL_GPIO_PIN_22)
 #define GPIO_LEDS_USER_LED_1_IOMUX                               (IOMUX_PINCM50)
+
 
 /* clang-format on */
 
@@ -136,7 +173,11 @@ void SYSCFG_DL_init(void);
 void SYSCFG_DL_initPower(void);
 void SYSCFG_DL_GPIO_init(void);
 void SYSCFG_DL_SYSCTL_init(void);
+
+bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
+void SYSCFG_DL_FREQ_CAPTURE_init(void);
 void SYSCFG_DL_TIMER_0_init(void);
+void SYSCFG_DL_FREQ_GATE_init(void);
 void SYSCFG_DL_UART_0_init(void);
 void SYSCFG_DL_ADC12_0_init(void);
 void SYSCFG_DL_DMA_init(void);
@@ -150,6 +191,3 @@ bool SYSCFG_DL_restoreConfiguration(void);
 #endif
 
 #endif /* ti_msp_dl_config_h */
-
-
-

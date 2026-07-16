@@ -4,7 +4,7 @@ This directory contains the active firmware source for the LCSC Tianmengxing MSP
 
 ## Entry
 
-`hello_world.c` is the firmware entry. Despite the historical filename, it is no longer a hello-world example. It currently starts `DAC8830Demo_API`.
+`hello_world.c` is the firmware entry. Despite the historical filename, it is no longer a hello-world example. It currently runs only `Frequency_API`, which measures PA12 and prints each new result through UART0.
 
 ## Layers
 
@@ -17,7 +17,9 @@ HDL/  External chip drivers and software SPI buses
 
 ## Generated Files
 
-`ti_msp_dl_config.c` and `ti_msp_dl_config.h` are SysConfig-style board initialization files. They currently configure UART0, TIMG0, ADC0, DMA CH0, and PB22 LED support.
+`ti_msp_dl_config.c` and `ti_msp_dl_config.h` are generated from the root `.syscfg`. They configure UART0, TIMG0, ADC0, DMA CH0, PB22, TIMA0/PA12 frequency capture, and the TIMG7 frequency gate.
 
-Regenerate them carefully because local bring-up edits are present.
+The active clock tree uses the board's 40 MHz HFXT on PA5/PA6 and SYSPLL for an 80 MHz CPU clock so frequency measurement does not depend on SYSOSC accuracy.
+
+Regenerate them through SysConfig; do not edit the generated pair directly.
 

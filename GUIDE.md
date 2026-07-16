@@ -12,14 +12,16 @@
 UART 文本输出，可用于串口监视器和 VOFA
 AD9833 外部 DDS，软件 SPI 控制
 DAC8830 外部 DAC，软件 SPI 控制
+ADS8688 外部 8 通道 ADC，软件 SPI 控制
 ADC0 定时触发采样，TIMER_0 事件 + DMA CH0
 CMSIS-DSP Q15 1024 点 FFT 频谱分析
+PA12 方波频率测量，范围 1 Hz-1 MHz
 ```
 
 当前激活固件：
 
 ```text
-DAC8830 demo: OUTA 输出正弦波，OUTB 保持 0 mV
+Frequency demo: PA12 方波测频并通过 UART0 持续打印
 ```
 
 ## 2. 分层规则
@@ -51,16 +53,16 @@ HDL 负责外部芯片和它们专用的软件 SPI 引脚。
 当前入口：
 
 ```c
-#include "API/DAC8830Demo_API.h"
+#include "API/Frequency_API.h"
 #include "ti_msp_dl_config.h"
 
 int main(void)
 {
     SYSCFG_DL_init();
-    DAC8830Demo_Init();
+    Frequency_API_Init();
 
     while (1) {
-        DAC8830Demo_Process();
+        Frequency_API_Process();
     }
 }
 ```
@@ -72,12 +74,14 @@ int main(void)
 当前 `source/ti_msp_dl_config.c` 和 `source/ti_msp_dl_config.h` 是 SysConfig 风格的初始化文件。它们目前配置了：
 
 ```text
-CPU 时钟: 32 MHz SYSOSC base 配置
+CPU 时钟: 40 MHz HFXT + SYSPLL，CPUCLK 80 MHz
 UART0:    PA10 TX, PA11 RX, 115200 8N1
 TIMER_0:  TIMG0 周期事件发布者
 ADC12_0:  ADC0 C2 / PA25, 12 bit, VDDA 参考
 DMA_CH0:  ADC0 结果搬运到 SRAM 帧缓冲区
 LED:      PB22
+FREQ_CAPTURE: TIMA0 CCP3 / PA12，输入捕获或边沿计数
+FREQ_GATE:    TIMG7，100 ms 高频门控
 ```
 
 当前调试阶段没有启用低功耗 standby 策略，目的是避免 SWD/MEM-AP 访问异常。
@@ -201,7 +205,7 @@ DAC8830_OUTPUT_UNIPOLAR_10V: 0 到 8192 mV
 
 注意：`+5 V` 跳线模式表示模块单极性供电/输出模式，DAC8830 实际满量程仍跟 VREF 走；当前模板按常见 VREF=4096 mV 处理，不再按 5000 mV 算码值。如果实测模块 VREF 或放大倍数不同，可用 `DAC8830_SetRangeMv(minMv, maxMv)` 覆盖软件量程。
 
-当前激活 demo 输出：
+DAC8830 demo 当前未由主任务调用；切换回该 demo 时，其输出参数为：
 
 ```text
 OUTA: 64 点查表正弦，每点约 1 ms，幅度 ±5000 mV
@@ -209,7 +213,114 @@ OUTB: 0 mV
 频率: 约 15 Hz，实际值会受软件 SPI 开销影响
 ```
 
-## 8. ADC 采样说明
+## 8. ADS8688 使用说明
+
+相关文件：
+
+```text
+source/HDL/ADS8688.c
+source/HDL/ADS8688.h
+source/API/ADS8688Demo_API.c
+source/API/ADS8688Demo_API.h
+```
+
+默认接线：
+
+```text
+PB13 -> ADS8688 DAISY / SDO-1
+PB14 -> ADS8688 SDO
+PB15 -> ADS8688 SDI
+PB16 -> ADS8688 SCLK
+PB17 -> ADS8688 nCS
+PB18 -> ADS8688 RST/PD
+```
+
+驱动从 STM32F103 参考代码移植而来，保留 MSB first 软件 SPI 时序，并提供：
+
+```c
+ADS8688_Init();
+ADS8688_WriteProgramRegister(addr, data);
+ADS8688_ReadProgramRegister(addr);
+ADS8688_SetChannelRange(channel, ADS8688_RANGE_BIPOLAR_0_625_VREF);
+ADS8688_EnterAutoRstMode();
+ADS8688_ReadAutoRstData(buffer, 8);
+ADS8688_ReadManualChannel(channel);
+```
+
+`ADS8688Demo_API` 默认使能 CH0-CH7，所有通道退出低功耗，量程设为 `0.625*Vref`，然后进入 AUTO_RST 自动扫描模式并通过 UART 打印 8 个 raw code。当前主入口没有激活它；需要验证 ADS8688 时，把 `source/hello_world.c` 切到 `ADS8688Demo_Init()` / `ADS8688Demo_Process()`。
+
+注意：ADS8688 是外部高压输入 ADC 模块，测试前必须确认模块供电、模拟输入量程、GND 共地、数字 IO 电平和通道输入没有超过模块允许范围。
+
+## 9. 方波测频说明
+
+相关文件：
+
+```text
+source/FML/Frequency_FML.c
+source/FML/Frequency_FML.h
+source/BLL/Frequency_BLL.c
+source/BLL/Frequency_BLL.h
+source/API/Frequency_API.c
+source/API/Frequency_API.h
+```
+
+输入接线：
+
+```text
+信号源 OUT -> PA12 / TIMA0 CCP3
+信号源 GND -> 开发板 GND
+输入电平   -> 0 V 到 3.3 V 数字方波
+```
+
+测量采用带滞回的双模式结构：
+
+```text
+捕获模式: TIMA0 以 312.5 kHz 计时，跨多个上升沿累计周期；输出按 0.5 Hz 取整
+高频模式: TIMA0 动态切换到 80 MHz 后统计输入边沿，TIMG7 提供 100 ms 基础门控；对最近 10 窗滑动统计后按 10 Hz 取整
+切入高频: 相邻捕获间隔不大于 31 tick，约 10 kHz 以上
+退回捕获: 连续两个门宽低于 800 个边沿，约 8 kHz 以下
+无信号:   捕获模式约 1.5 s 超时；高频模式门内为 0 时结果无效
+有效范围: 1 Hz 到 1 MHz，范围外返回 `valid=false`
+```
+
+使用方法：
+
+```c
+Frequency_API_Init();
+
+while (1) {
+    Frequency_API_Process();
+
+    Frequency_API_Result result;
+    if (Frequency_API_GetResult(&result) && result.valid) {
+        uint32_t milliHz = result.frequencyMilliHz;
+    }
+}
+```
+
+结果使用整数毫赫兹，避免 Cortex-M0+ 在主测量链路中进行浮点运算。当前入口只运行测频 demo，每次产生新测量结果时在主循环中打印，定时器中断内不执行 UART 操作。
+
+当前时基参考 STM32 示例工程使用外部 HSE 的做法，改为天猛星板载 40 MHz HFXT。此前内部 32 MHz SYSOSC 实测在 10 kHz 输入下显示约 9890-9900 Hz，属于约 1% 的系统时基偏差。高频滑动窗口在累计满 1 s 后开始输出，此后每 100 ms 更新一次，可抑制单个 100 ms 门宽的边沿量化跳变。烧录后需要执行系统复位，避免 PLL 配置未完全生效。
+
+TIMA0 的 CCP 输入经过定时器时钟同步。高频边沿计数不能继续使用捕获模式的 `/256` 分频，否则 312.5 kHz TIMCLK 会在约 150 kHz 输入处开始漏计。当前 FML 在进入高频模式时按“停止计数、关闭定时器时钟、切换到 BUSCLK `/1`、重新初始化、开启时钟”的顺序将 TIMA0 提升到 80 MHz；返回捕获模式时恢复 `/256` 分频，因此不会牺牲低频分辨率。
+
+如果构建在 `ti_msp_dl_config.c` 报告
+`undefined reference to DL_SYSCTL_enableSYSPLL`，这是 SysConfig 生成的
+`SYSPLL_ERR_01` 规避代码与项目旧版 DriverLib 头文件之间的版本差异。
+本项目已在 DriverLib 的 MSPM0G3507 SYSCTL 头文件中回补 SDK 2.10 的内联
+实现；不要在生成的 `ti_msp_dl_config.c` 中删除该调用，否则会绕过 TI 的 PLL
+错误锁定规避流程。
+
+串口格式：
+
+```text
+frequency demo boot, input=PA12
+frequency=1234.500 Hz mode=capture
+frequency=100000.000 Hz mode=gated
+frequency=invalid mode=capture
+```
+
+## 10. ADC 采样说明
 
 相关文件：
 
@@ -238,7 +349,7 @@ DMA:         CH0, ADCMEM0 -> SRAM
 
 UART 无法实时承载 2 MSPS 连续数据流。打印必须发生在采样停止之后。
 
-## 9. FFT 说明
+## 11. FFT 说明
 
 相关文件：
 
@@ -270,7 +381,7 @@ MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不�
 用编译开关控制调试打印
 ```
 
-## 10. 新功能开发流程
+## 12. 新功能开发流程
 
 建议按这个顺序添加新功能：
 
