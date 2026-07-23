@@ -87,6 +87,8 @@ ADS8688 CH1 单通道 demo: 已编译/链接成功，待烧录和外部模块验
 
 `cp` 失败发生在 hex 生成之后，不影响烧录 `build/Debug/MSPM0G3507.hex`。
 
+已新增 `Tools/build.ps1`、`Tools/flash.ps1` 和 `Tools/serial_tool.py`，分别对应 EIDE Debug 构建、CMSIS-DAP/OpenOCD 编程校验复位和 UART0 USB 串口观察。工具路径需要由用户在 Git 忽略的 `Tools/config/local.ps1` 中填写。2026-07-23 已使用脚本通过 Horco CMSIS-DAP（VID:PID `faed:4873`）完成编译、烧录、校验和复位；`mspm0l.cfg` 已将 OpenOCD CRC 校验工作区指定到 G3507 SRAM 的 `0x20200000`，校验不再超时回退。该结果仅证明烧录工具校验成功，DAC 波形仍待示波器实测。
+
 本次 SysConfig 使用 1.26.2 重新生成，结果为 0 error、2 个 DAC12 引脚分配提示 warning（无建议解，已由配置明确使用 DAC0/PA15）；另有既有的 Flash、ADC 和外设低功耗保留 info。生成成功不代表 PA15 上已经观察到模拟输出。
 
 最新测频优化已随本次 Debug 构建通过编译/链接；其硬件验证仍待完成。优化内容：时基由内部 32 MHz SYSOSC 改为板载 40 MHz HFXT + SYSPLL 80 MHz；高频统计改为最近 10 个 100 ms 窗口的滑动和。

@@ -428,3 +428,16 @@ MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不�
 
 在新模块通过 UART、VOFA、示波器或逻辑分析仪验证之前，不要急着把它混入最终 ADC/FFT/DAC 集成流程。
 
+## 13. 自动编译、烧录与 USB 串口
+
+仓库根目录 `Tools/` 已提供 EIDE 构建、CMSIS-DAP/OpenOCD 烧录和 UART0 串口脚本。首次使用时复制 `Tools/config/local.ps1.example` 为 Git 忽略的 `Tools/config/local.ps1`，并填写本机工具路径。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\flash.ps1
+python .\Tools\serial_tool.py --list
+python .\Tools\serial_tool.py --port COM6
+```
+
+`build.ps1` 使用本工程 `build/Debug/builder.params`，并验证 `build/Debug/MSPM0G3507.hex` 已生成。`flash.ps1` 总是先构建，再经 CMSIS-DAP、`mspm0l.cfg` 和 OpenOCD 执行编程、校验和复位；仅在确认探针和用户明确授权烧录后调用。串口脚本默认 UART0 的 PA10/PA11、115200 8N1，端口号应先由 `--list` 确认。
+

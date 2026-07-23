@@ -4,6 +4,9 @@
 /.eide/log
 /.eide.usr.ctx.json
 
+# Per-workstation paths used by Tools/build.ps1 and Tools/flash.ps1.
+/Tools/config/local.ps1
+
 # project out
 /build
 /bin

@@ -58,6 +58,40 @@ git status --short
 - EIDE 后置 `Copy ELF` 任务在 Windows 下可能因 `cp` 不可用而失败。必须先确认 hex 已生成且主构建成功，再把它作为独立的后置任务问题报告。
 - 不要随意更换设备、SDK、GNU Arm 工具链、EIDE、OpenOCD 目标或探针配置。
 
+## 自动编译与烧录
+
+本节仅在用户明确要求“编译”“构建”“烧录”“上板测试”或“自动化实物验证”时适用；不能因为代码改动而自行执行。所有命令均从仓库根目录调用。
+
+`Tools/build.ps1` 复用 EIDE 的 `build/Debug/builder.params` 和已验证的 `unify_builder`，产物必须是 `build/Debug/MSPM0G3507.hex`。本机工具路径只允许放在 Git 忽略的 `Tools/config/local.ps1`，不得写进本文件、README 或脚本。首次使用时复制模板并填写实际路径：
+
+```powershell
+Copy-Item .\Tools\config\local.ps1.example .\Tools\config\local.ps1
+```
+
+用户明确要求编译时执行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\build.ps1
+```
+
+只有用户明确要求烧录，且已确认当前连接的是目标板的 CMSIS-DAP/DAPLink 探针后，才执行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\flash.ps1
+```
+
+`flash.ps1` 会先重新构建，再使用 EIDE 已配置的 CMSIS-DAP 接口、仓库内 `mspm0l.cfg` 和生成的 HEX 执行 `program ... verify reset exit`。必须检查 OpenOCD 的 `Programming Finished`、`Verified` 和 `Resetting Target` 文本；仅有 OpenOCD 的零退出码或 ELF/HEX 文件存在，都不能视为已成功烧录。
+
+UART0 观察和手动命令发送使用 USB 串口脚本；先列举端口，再显式指定端口，不能猜测 COM 号：
+
+```powershell
+python .\Tools\serial_tool.py --list
+python .\Tools\serial_tool.py --port COM6
+python .\Tools\serial_tool.py --port COM6 --command "status"
+```
+
+该脚本默认匹配本项目 UART0 的 115200 8N1（PA10/PA11）。当前 DAC demo 没有命令协议，`--command` 仅供后续带串口控制的 demo 使用。
+
 ## 烧录、调试与硬件边界
 
 - 烧录或侵入式调试前，先识别实际连接的探针，并核对 EIDE/OpenOCD 配置；探针未知、存在多个候选或配置冲突时先询问用户。

@@ -167,6 +167,19 @@ build/Debug/MSPM0G3507.hex
 
 已知情况：EIDE 后置任务使用 `cp` 复制 ELF，在 Windows 下可能失败；该失败发生在 hex 生成之后，不影响烧录 `MSPM0G3507.hex`。
 
+### 自动化脚本
+
+`Tools/` 提供与本项目 EIDE/OpenOCD 配置对应的构建、烧录和 USB 串口脚本。首次使用先把 `Tools/config/local.ps1.example` 复制为 Git 忽略的 `Tools/config/local.ps1`，填写本机 EIDE `unify_builder.exe`、OpenOCD 及其 scripts 目录。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\build.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\flash.ps1
+python .\Tools\serial_tool.py --list
+python .\Tools\serial_tool.py --port COM6
+```
+
+烧录脚本会先构建，再通过 CMSIS-DAP 和仓库内 `mspm0l.cfg` 对 `MSPM0G3507.hex` 执行编程、校验和复位。烧录前须确认实际探针与目标板；串口默认 UART0 的 115200 8N1，端口号应先用 `--list` 确认。
+
 项目内置 DriverLib 版本早于当前 SysConfig 生成代码，已在
 `libraries/ti/driverlib/m0p/sysctl/dl_sysctl_mspm0g1x0x_g3x0x.h`
 回补 MSPM0 SDK 2.10 的内联 API `DL_SYSCTL_enableSYSPLL()`，供
