@@ -115,6 +115,12 @@ bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
 #define FREQ_GATE_INST_IRQHandler                               TIMG7_IRQHandler
 #define FREQ_GATE_INST_INT_IRQN                                 (TIMG7_INT_IRQn)
 #define FREQ_GATE_INST_LOAD_VALUE                                       (49999U)
+/* Defines for DAC_WAVE_TIMER */
+#define DAC_WAVE_TIMER_INST                                              (TIMG6)
+#define DAC_WAVE_TIMER_INST_IRQHandler                          TIMG6_IRQHandler
+#define DAC_WAVE_TIMER_INST_INT_IRQN                            (TIMG6_INT_IRQn)
+#define DAC_WAVE_TIMER_INST_LOAD_VALUE                                  (39999U)
+#define DAC_WAVE_TIMER_INST_PUB_0_CH                                         (2)
 
 
 
@@ -157,6 +163,9 @@ bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
 /* Defines for DMA_CH0 */
 #define DMA_CH0_CHAN_ID                                                      (0)
 #define ADC12_0_INST_DMA_TRIGGER                      (DMA_ADC0_EVT_GEN_BD_TRIG)
+/* Defines for DMA_DAC0 */
+#define DMA_DAC0_CHAN_ID                                                     (1)
+#define DAC12_INST_DMA_TRIGGER                          (DMA_DAC0_EVT_BD_1_TRIG)
 
 
 /* Port definition for Pin Group GPIO_LEDS */
@@ -165,6 +174,16 @@ bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
 /* Defines for USER_LED_1: GPIOB.22 with pinCMx 50 on package pin 21 */
 #define GPIO_LEDS_USER_LED_1_PIN                                (DL_GPIO_PIN_22)
 #define GPIO_LEDS_USER_LED_1_IOMUX                               (IOMUX_PINCM50)
+
+
+
+/* Defines for DAC12 */
+#define DAC12_IRQHandler                                         DAC0_IRQHandler
+#define DAC12_INT_IRQN                                           (DAC0_INT_IRQn)
+#define GPIO_DAC12_OUT_PORT                                                GPIOA
+#define GPIO_DAC12_OUT_PIN                                        DL_GPIO_PIN_15
+#define GPIO_DAC12_IOMUX_OUT                                     (IOMUX_PINCM37)
+#define GPIO_DAC12_IOMUX_OUT_FUNC                   IOMUX_PINCM37_PF_UNCONNECTED
 
 
 /* clang-format on */
@@ -178,10 +197,12 @@ bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
 void SYSCFG_DL_FREQ_CAPTURE_init(void);
 void SYSCFG_DL_TIMER_0_init(void);
 void SYSCFG_DL_FREQ_GATE_init(void);
+void SYSCFG_DL_DAC_WAVE_TIMER_init(void);
 void SYSCFG_DL_UART_0_init(void);
 void SYSCFG_DL_ADC12_0_init(void);
 void SYSCFG_DL_DMA_init(void);
 
+void SYSCFG_DL_DAC12_init(void);
 
 bool SYSCFG_DL_saveConfiguration(void);
 bool SYSCFG_DL_restoreConfiguration(void);

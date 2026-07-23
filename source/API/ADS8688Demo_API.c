@@ -5,10 +5,12 @@
 #include "ti_msp_dl_config.h"
 #include <stdio.h>
 
-#define ADS8688_DEMO_SAMPLE_DELAY_MS    (100U)
+#define ADS8688_DEMO_SAMPLE_DELAY_MS    (10U)
+#define ADS8688_DEMO_CHANNEL            (1U)
 #define ADS8688_DEMO_RANGE              ADS8688_RANGE_BIPOLAR_0_625_VREF
+#define ADS8688_DEMO_POWER_DOWN_MASK    (0xFDU)
 
-static uint16_t gAds8688Samples[ADS8688_CHANNEL_COUNT];
+static uint16_t gAds8688Sample;
 
 static void ads8688_demo_delay_ms(uint32_t ms)
 {
@@ -17,19 +19,11 @@ static void ads8688_demo_delay_ms(uint32_t ms)
     }
 }
 
-static void ads8688_demo_print_samples(void)
+static void ads8688_demo_print_sample(void)
 {
-    char msg[96];
+    char msg[16];
     int count = snprintf(msg, sizeof(msg),
-        "ads8688 raw %04X %04X %04X %04X %04X %04X %04X %04X\r\n",
-        (unsigned int) gAds8688Samples[0],
-        (unsigned int) gAds8688Samples[1],
-        (unsigned int) gAds8688Samples[2],
-        (unsigned int) gAds8688Samples[3],
-        (unsigned int) gAds8688Samples[4],
-        (unsigned int) gAds8688Samples[5],
-        (unsigned int) gAds8688Samples[6],
-        (unsigned int) gAds8688Samples[7]);
+        "%u\r\n", (unsigned int) gAds8688Sample);
 
     if (count > 0 && count < (int) sizeof(msg)) {
         (void) Usart_Send_Computer(msg);
@@ -38,31 +32,33 @@ static void ads8688_demo_print_samples(void)
 
 void ADS8688Demo_Init(void)
 {
-    uint8_t initValue;
+    ADS8688_GPIO_Init();
 
-    (void) Usart_Send_Computer("ads8688 demo boot\r\n");
+    ads8688_demo_delay_ms(20U);
+    ADS8688_WriteCommandReg(ADS8688_CMD_RST);
+    ads8688_demo_delay_ms(1U);
 
-    initValue = ADS8688_Init();
-    ADS8688_SetChannelPowerDown(0x00U);
     ADS8688_EnableAutoChannels(0xFFU);
-    ADS8688_SetAllChannelRanges(ADS8688_DEMO_RANGE);
-    ADS8688_EnterAutoRstMode();
+    (void) ADS8688_ReadProgramRegister(ADS8688_REG_AUTO_SEQ_EN);
 
-    (void) Usart_Send_Computer("ads8688 auto scan ch0-ch7 range 0.625*Vref\r\n");
-
-    if (initValue != 0xFFU) {
-        (void) Usart_Send_Computer("ads8688 warn auto-seq readback != 0xFF\r\n");
-    }
+    ADS8688_EnableAutoChannels(0x00U);
+    ADS8688_SetChannelPowerDown(ADS8688_DEMO_POWER_DOWN_MASK);
+    ADS8688_SetChannelRange(ADS8688_DEMO_CHANNEL, ADS8688_DEMO_RANGE);
+    (void) ADS8688_ReadProgramRegister(ADS8688_REG_AUTO_SEQ_EN);
+    (void) ADS8688_ReadProgramRegister(ADS8688_REG_CH_PWR_DN);
+    (void) ADS8688_ReadProgramRegister(
+        (uint8_t) (ADS8688_REG_RANGE_CH0 + ADS8688_DEMO_CHANNEL));
+    ADS8688_SelectManualChannel(ADS8688_DEMO_CHANNEL);
 }
 
 void ADS8688Demo_Process(void)
 {
-    (void) ADS8688_ReadAutoRstData(gAds8688Samples, ADS8688_CHANNEL_COUNT);
-    ads8688_demo_print_samples();
+    gAds8688Sample = ADS8688_ReadManualChannel(ADS8688_DEMO_CHANNEL);
+    ads8688_demo_print_sample();
     ads8688_demo_delay_ms(ADS8688_DEMO_SAMPLE_DELAY_MS);
 }
 
-const uint16_t *ADS8688Demo_GetSamples(void)
+uint16_t ADS8688Demo_GetSample(void)
 {
-    return gAds8688Samples;
+    return gAds8688Sample;
 }

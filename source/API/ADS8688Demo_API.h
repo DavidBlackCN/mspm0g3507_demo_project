@@ -5,6 +5,6 @@
 
 void ADS8688Demo_Init(void);
 void ADS8688Demo_Process(void);
-const uint16_t *ADS8688Demo_GetSamples(void);
+uint16_t ADS8688Demo_GetSample(void);
 
 #endif

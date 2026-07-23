@@ -2,7 +2,7 @@
 
 本仓库是面向电赛信号题的 MSPM0G3507 基础固件项目。当前目标开发板是立创天猛星 MSPM0G3507，不是旧 README 中提到的模板板卡。
 
-当前固件入口是 PA12 方波测频 demo，测量结果通过 UART0 持续打印。DAC8830、UART/VOFA、AD9833、ADC+DMA 和 Q15 FFT 等模块仍保留在工程中，但主任务不运行这些 demo。
+当前固件入口是片内 DAC0 波形输出 demo：DMA 循环向 DAC FIFO 搬运 64 点查表缓冲区，TIMG6 事件决定输出频率。方波测频、DAC8830、UART/VOFA、ADS8688、AD9833、ADC+DMA 和 Q15 FFT 等模块仍保留在工程中，但主任务不运行这些 demo。
 
 ## 硬件目标
 
@@ -20,20 +20,22 @@ SDK 风格: TI DriverLib / SysConfig 生成初始化代码
 
 ```c
 SYSCFG_DL_init();
-Frequency_API_Init();
+WaveDemo_Init();
 
 while (1) {
-    Frequency_API_Process();
+    WaveDemo_Process();
 }
 ```
 
-串口输出示例：
+默认输出为 PA15 上的 1000 mVpp、1 kHz 正弦波，不需要主循环参与 DMA 或 DAC 输出。用户在前台代码中调用：
 
-```text
-frequency demo boot, input=PA12
-frequency=1000.000 Hz mode=capture
-frequency=100000.000 Hz mode=gated
+```c
+WaveDemo_Set(2000U, 1000U, WAVE_DEMO_SINE);
+WaveDemo_Set(1000U, 500U, WAVE_DEMO_SQUARE);
+WaveDemo_Set(3300U, 50U, WAVE_DEMO_TRIANGLE);
 ```
+
+`vppMilliVolt` 的有效范围为 0–3300 mV，`frequencyHz` 的有效范围为 1–15625 Hz；频率取整后的实际值可由 `WaveDemo_GetFrequencyMilliHz()` 获取。波形/Vpp 切换只改 DMA 循环源缓冲区，不停 DMA。
 
 ## 项目结构
 
@@ -60,13 +62,13 @@ HDL: 封装 AD9833、DAC8830 等外部芯片
 | 模块 | 文件 | 当前状态 |
 | --- | --- | --- |
 | UART 输出 | `FML/USART_FML.*`, `BLL/USART_BLL.*` | 可用，UART0 阻塞发送 |
-| UART/VOFA 软件正弦 | `API/WaveDemo_API.*` | 保留用于 VOFA 验证 |
+| 片内 DAC 波形输出 | `API/WaveDemo_API.*` | 当前激活；PA15、DAC0 FIFO + DMA_CH1、TIMG6 事件，正弦/方波/三角波 |
 | AD9833 DDS | `HDL/MySPI.*`, `HDL/AD9833.*`, `API/AD9833Demo_API.*` | 已移植，之前验证过 1 kHz 正弦 |
 | ADC 帧采样 | `FML/ADC_FML.*`, `BLL/ADC_BLL.*`, `API/ADC_API.*` | 已实现单帧采样 |
 | FFT 频谱 | `FML/FFT_FML.*`, `BLL/FFT_BLL.*` | CMSIS-DSP Q15 1024 点 CFFT |
 | DAC8830 输出 | `HDL/DAC8830_SPI.*`, `HDL/DAC8830.*`, `API/DAC8830Demo_API.*` | 已保留，当前主任务不运行 |
-| ADS8688 采集 | `HDL/ADS8688.*`, `API/ADS8688Demo_API.*` | 已移植软件 SPI 驱动，支持 8 通道自动扫描和手动通道读取 |
-| 方波测频 | `FML/Frequency_FML.*`, `BLL/Frequency_BLL.*`, `API/Frequency_API.*` | 当前激活 demo，PA12 输入并通过 UART 打印 |
+| ADS8688 采集 | `HDL/ADS8688.*`, `API/ADS8688Demo_API.*` | 当前激活 demo，软件 SPI 手动读取 CH1 并打印原始码 |
+| 方波测频 | `FML/Frequency_FML.*`, `BLL/Frequency_BLL.*`, `API/Frequency_API.*` | 已保留，PA12 输入并通过 UART 打印 |
 
 ## 引脚表
 
@@ -86,6 +88,16 @@ PA25 / ADC0 C2 -> 待测模拟信号
 GND            -> 信号地
 输入范围        -> 0 V 到 3.3 V
 ```
+
+### 片内 DAC 波形输出
+
+```text
+PA15 / DAC0 OUT -> 示波器探头尖端或高阻模拟后级
+GND             -> 示波器地
+输出范围         -> 约 0 V 到 VDDA（本工程按 VDDA=3.3 V 计算 Vpp）
+```
+
+DAC 输出不适合直接驱动低阻负载、耳机或短路；需要带负载时应增加运放缓冲级。其资源占用为 DAC0、PA15、DMA_CH1、TIMG6 和事件通道 2，不与 ADC 的 DMA_CH0 冲突。
 
 ### 方波测频输入
 
@@ -127,17 +139,17 @@ VCC  -> 按模块要求供电
 ### ADS8688 软件 SPI
 
 ```text
-PB13 -> ADS8688 DAISY / SDO-1
-PB14 -> ADS8688 SDO
-PB15 -> ADS8688 SDI
-PB16 -> ADS8688 SCLK
-PB17 -> ADS8688 nCS
-PB18 -> ADS8688 RST/PD
+PA0  -> ADS8688 DAISY / SDO-1
+PA1  -> ADS8688 SDO
+PA8  -> ADS8688 SDI
+PA9  -> ADS8688 SCLK
+PB15 -> ADS8688 nCS
+PB16 -> ADS8688 RST/PD
 GND  -> ADS8688 GND
 VCC  -> 按 ADS8688 模块要求供电，并确认逻辑电平兼容 MSPM0
 ```
 
-默认 ADS8688 demo 会退出所有通道低功耗、使能 CH0-CH7，并把所有通道量程设为 `0.625*Vref`。如果实际接线不同，集中修改 `source/HDL/ADS8688.h` 顶部引脚宏即可。
+这 6 个信号脚避开当前 UART、ADC、测频、LED、AD9833、DAC8830 和 HFXT 引脚。默认 ADS8688 demo 只启用 CH1，关闭 CH0 和 CH2-CH7，并把 CH1 量程设为 `0.625*Vref` 后使用手动通道模式读取。如果实际接线不同，集中修改 `source/HDL/ADS8688.h` 顶部引脚宏即可。
 
 ## 构建
 
@@ -176,7 +188,7 @@ ADC_API_Process();
 // AD9833 固定 1 kHz 输出
 AD9833Demo_Init();
 
-// ADS8688 8 通道自动扫描，串口打印 raw code
+// ADS8688 手动读取 CH1，串口打印 raw code
 ADS8688Demo_Init();
 ADS8688Demo_Process();
 

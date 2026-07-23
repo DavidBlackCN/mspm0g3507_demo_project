@@ -2,17 +2,19 @@
 
 static void ads8688_spi_delay(void)
 {
-    delay_cycles(2U);
+    delay_cycles(CPUCLK_FREQ / 2000000U);
 }
 
 static void ads8688_cs_high(void)
 {
-    DL_GPIO_setPins(ADS8688_CS_PORT, ADS8688_CS_PIN);
+    DL_GPIO_disableOutput(ADS8688_CS_PORT, ADS8688_CS_PIN);
+    delay_cycles(CPUCLK_FREQ / 100000U);
 }
 
 static void ads8688_cs_low(void)
 {
     DL_GPIO_clearPins(ADS8688_CS_PORT, ADS8688_CS_PIN);
+    DL_GPIO_enableOutput(ADS8688_CS_PORT, ADS8688_CS_PIN);
 }
 
 static void ads8688_sclk_high(void)
@@ -89,15 +91,21 @@ static uint8_t ads8688_spi_read_byte(void)
 void ADS8688_GPIO_Init(void)
 {
     DL_GPIO_initDigitalOutput(ADS8688_DAISY_IOMUX);
-    DL_GPIO_initDigitalInput(ADS8688_SDO_IOMUX);
+    DL_GPIO_initDigitalInputFeatures(ADS8688_SDO_IOMUX,
+        DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_PULL_DOWN,
+        DL_GPIO_HYSTERESIS_ENABLE, DL_GPIO_WAKEUP_DISABLE);
     DL_GPIO_initDigitalOutput(ADS8688_SDI_IOMUX);
     DL_GPIO_initDigitalOutput(ADS8688_SCLK_IOMUX);
-    DL_GPIO_initDigitalOutput(ADS8688_CS_IOMUX);
+    DL_GPIO_initDigitalInputFeatures(ADS8688_CS_IOMUX,
+        DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_PULL_UP,
+        DL_GPIO_HYSTERESIS_ENABLE, DL_GPIO_WAKEUP_DISABLE);
     DL_GPIO_initDigitalOutput(ADS8688_RST_PD_IOMUX);
 
+    DL_GPIO_clearPins(ADS8688_CS_PORT, ADS8688_CS_PIN);
     ads8688_cs_high();
     ads8688_sclk_low();
     ads8688_sdi_low();
+    /* Stand-alone mode requires DAISY to be held at DGND. */
     ads8688_daisy_low();
     ads8688_rst_pd_high();
 
@@ -105,7 +113,6 @@ void ADS8688_GPIO_Init(void)
     DL_GPIO_enableOutput(ADS8688_DAISY_PORT, ADS8688_DAISY_PIN);
     DL_GPIO_enableOutput(ADS8688_SDI_PORT, ADS8688_SDI_PIN);
     DL_GPIO_enableOutput(ADS8688_SCLK_PORT, ADS8688_SCLK_PIN);
-    DL_GPIO_enableOutput(ADS8688_CS_PORT, ADS8688_CS_PIN);
     DL_GPIO_enableOutput(ADS8688_RST_PD_PORT, ADS8688_RST_PD_PIN);
 }
 
@@ -135,6 +142,7 @@ void ADS8688_WriteProgramRegister(uint8_t address, uint8_t data)
     ads8688_cs_low();
     ads8688_spi_write_byte((uint8_t) ((address << 1U) | 0x01U));
     ads8688_spi_write_byte(data);
+    (void) ads8688_spi_read_byte();
     ads8688_cs_high();
 }
 

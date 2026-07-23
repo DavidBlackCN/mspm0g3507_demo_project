@@ -8,36 +8,37 @@
  * ADS8688 software SPI pins for the MSPM0G3507 bring-up.
  * Change these definitions if your wiring uses different pins.
  *
- * DAISY/SDO-1 -> PB13
- * SDO         -> PB14
- * SDI         -> PB15
- * SCLK        -> PB16
- * nCS         -> PB17
- * RST/PD      -> PB18
+ * Tianmengxing headers:
+ * DAISY/SDO-1 -> PA0 (drive low for stand-alone mode)
+ * SDO         -> PA1
+ * SDI         -> PA8
+ * SCLK        -> PA9
+ * nCS         -> PB15
+ * RST/PD      -> PB16
  */
-#define ADS8688_DAISY_PORT       GPIOB
-#define ADS8688_DAISY_PIN        DL_GPIO_PIN_13
-#define ADS8688_DAISY_IOMUX      IOMUX_PINCM30
+#define ADS8688_DAISY_PORT       GPIOA
+#define ADS8688_DAISY_PIN        DL_GPIO_PIN_0
+#define ADS8688_DAISY_IOMUX      IOMUX_PINCM1
 
-#define ADS8688_SDO_PORT         GPIOB
-#define ADS8688_SDO_PIN          DL_GPIO_PIN_14
-#define ADS8688_SDO_IOMUX        IOMUX_PINCM31
+#define ADS8688_SDO_PORT         GPIOA
+#define ADS8688_SDO_PIN          DL_GPIO_PIN_1
+#define ADS8688_SDO_IOMUX        IOMUX_PINCM2
 
-#define ADS8688_SDI_PORT         GPIOB
-#define ADS8688_SDI_PIN          DL_GPIO_PIN_15
-#define ADS8688_SDI_IOMUX        IOMUX_PINCM32
+#define ADS8688_SDI_PORT         GPIOA
+#define ADS8688_SDI_PIN          DL_GPIO_PIN_8
+#define ADS8688_SDI_IOMUX        IOMUX_PINCM19
 
-#define ADS8688_SCLK_PORT        GPIOB
-#define ADS8688_SCLK_PIN         DL_GPIO_PIN_16
-#define ADS8688_SCLK_IOMUX       IOMUX_PINCM33
+#define ADS8688_SCLK_PORT        GPIOA
+#define ADS8688_SCLK_PIN         DL_GPIO_PIN_9
+#define ADS8688_SCLK_IOMUX       IOMUX_PINCM20
 
 #define ADS8688_CS_PORT          GPIOB
-#define ADS8688_CS_PIN           DL_GPIO_PIN_17
-#define ADS8688_CS_IOMUX         IOMUX_PINCM43
+#define ADS8688_CS_PIN           DL_GPIO_PIN_15
+#define ADS8688_CS_IOMUX         IOMUX_PINCM32
 
 #define ADS8688_RST_PD_PORT      GPIOB
-#define ADS8688_RST_PD_PIN       DL_GPIO_PIN_18
-#define ADS8688_RST_PD_IOMUX     IOMUX_PINCM44
+#define ADS8688_RST_PD_PIN       DL_GPIO_PIN_16
+#define ADS8688_RST_PD_IOMUX     IOMUX_PINCM33
 
 #define ADS8688_CHANNEL_COUNT    (8U)
 

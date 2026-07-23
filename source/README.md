@@ -4,7 +4,7 @@ This directory contains the active firmware source for the LCSC Tianmengxing MSP
 
 ## Entry
 
-`hello_world.c` is the firmware entry. Despite the historical filename, it is no longer a hello-world example. It currently runs only `Frequency_API`, which measures PA12 and prints each new result through UART0.
+`hello_world.c` is the firmware entry. Despite the historical filename, it is no longer a hello-world example. It currently runs only `ADS8688Demo_API`, which reads ADS8688 channel 1 through software SPI and prints the raw sample through UART0.
 
 ## Layers
 

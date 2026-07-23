@@ -2,6 +2,8 @@
 
 #include "ti_msp_dl_config.h"
 
+#define USART_SEND_TIMEOUT_LOOPS    (CPUCLK_FREQ / 100U)
+
 int Usart_Send_Bytes(const uint8_t *data, uint32_t len)
 {
     if (data == 0) {
@@ -9,11 +11,21 @@ int Usart_Send_Bytes(const uint8_t *data, uint32_t len)
     }
 
     for (uint32_t i = 0; i < len; i++) {
-        DL_UART_Main_transmitDataBlocking(UART_0_INST, data[i]);
+        uint32_t timeout = USART_SEND_TIMEOUT_LOOPS;
+
+        while (DL_UART_Main_isTXFIFOFull(UART_0_INST)) {
+            if (timeout-- == 0U) {
+                return -2;
+            }
+        }
+        DL_UART_Main_transmitData(UART_0_INST, data[i]);
     }
 
+    uint32_t timeout = USART_SEND_TIMEOUT_LOOPS;
     while (DL_UART_Main_isBusy(UART_0_INST)) {
-        __NOP();
+        if (timeout-- == 0U) {
+            return -3;
+        }
     }
 
     return 0;

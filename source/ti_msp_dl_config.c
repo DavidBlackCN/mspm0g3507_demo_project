@@ -42,6 +42,7 @@
 
 DL_TimerA_backupConfig gFREQ_CAPTUREBackup;
 DL_TimerG_backupConfig gFREQ_GATEBackup;
+DL_TimerG_backupConfig gDAC_WAVE_TIMERBackup;
 
 /*
  *  ======== SYSCFG_DL_init ========
@@ -56,12 +57,15 @@ SYSCONFIG_WEAK void SYSCFG_DL_init(void)
     SYSCFG_DL_FREQ_CAPTURE_init();
     SYSCFG_DL_TIMER_0_init();
     SYSCFG_DL_FREQ_GATE_init();
+    SYSCFG_DL_DAC_WAVE_TIMER_init();
     SYSCFG_DL_UART_0_init();
     SYSCFG_DL_ADC12_0_init();
     SYSCFG_DL_DMA_init();
+    SYSCFG_DL_DAC12_init();
     /* Ensure backup structures have no valid state */
 	gFREQ_CAPTUREBackup.backupRdy 	= false;
 	gFREQ_GATEBackup.backupRdy 	= false;
+	gDAC_WAVE_TIMERBackup.backupRdy 	= false;
 
 
 }
@@ -75,6 +79,7 @@ SYSCONFIG_WEAK bool SYSCFG_DL_saveConfiguration(void)
 
 	retStatus &= DL_TimerA_saveConfiguration(FREQ_CAPTURE_INST, &gFREQ_CAPTUREBackup);
 	retStatus &= DL_TimerG_saveConfiguration(FREQ_GATE_INST, &gFREQ_GATEBackup);
+	retStatus &= DL_TimerG_saveConfiguration(DAC_WAVE_TIMER_INST, &gDAC_WAVE_TIMERBackup);
 
     return retStatus;
 }
@@ -86,6 +91,7 @@ SYSCONFIG_WEAK bool SYSCFG_DL_restoreConfiguration(void)
 
 	retStatus &= DL_TimerA_restoreConfiguration(FREQ_CAPTURE_INST, &gFREQ_CAPTUREBackup, false);
 	retStatus &= DL_TimerG_restoreConfiguration(FREQ_GATE_INST, &gFREQ_GATEBackup, false);
+	retStatus &= DL_TimerG_restoreConfiguration(DAC_WAVE_TIMER_INST, &gDAC_WAVE_TIMERBackup, false);
 
     return retStatus;
 }
@@ -97,18 +103,22 @@ SYSCONFIG_WEAK void SYSCFG_DL_initPower(void)
     DL_TimerA_reset(FREQ_CAPTURE_INST);
     DL_TimerG_reset(TIMER_0_INST);
     DL_TimerG_reset(FREQ_GATE_INST);
+    DL_TimerG_reset(DAC_WAVE_TIMER_INST);
     DL_UART_Main_reset(UART_0_INST);
     DL_ADC12_reset(ADC12_0_INST);
 
+    DL_DAC12_reset(DAC0);
 
     DL_GPIO_enablePower(GPIOA);
     DL_GPIO_enablePower(GPIOB);
     DL_TimerA_enablePower(FREQ_CAPTURE_INST);
     DL_TimerG_enablePower(TIMER_0_INST);
     DL_TimerG_enablePower(FREQ_GATE_INST);
+    DL_TimerG_enablePower(DAC_WAVE_TIMER_INST);
     DL_UART_Main_enablePower(UART_0_INST);
     DL_ADC12_enablePower(ADC12_0_INST);
 
+    DL_DAC12_enablePower(DAC0);
     delay_cycles(POWER_STARTUP_DELAY);
 }
 
@@ -240,6 +250,8 @@ SYSCONFIG_WEAK void SYSCFG_DL_SYSCTL_init(void)
     }
     DL_SYSCTL_setULPCLKDivider(DL_SYSCTL_ULPCLK_DIV_2);
     DL_SYSCTL_enableMFCLK();
+    DL_SYSCTL_enableMFPCLK();
+	DL_SYSCTL_setMFPCLKSource(DL_SYSCTL_MFPCLK_SOURCE_SYSOSC);
     DL_SYSCTL_setMCLKSource(SYSOSC, HSCLK, DL_SYSCTL_HSCLK_SOURCE_SYSPLL);
 
 }
@@ -361,6 +373,45 @@ SYSCONFIG_WEAK void SYSCFG_DL_FREQ_GATE_init(void) {
 
 }
 
+/*
+ * Timer clock configuration to be sourced by BUSCLK /  (80000000 Hz)
+ * timerClkFreq = (timerClkSrc / (timerClkDivRatio * (timerClkPrescale + 1)))
+ *   40000000 Hz = 80000000 Hz / (1 * (1 + 1))
+ */
+static const DL_TimerG_ClockConfig gDAC_WAVE_TIMERClockConfig = {
+    .clockSel    = DL_TIMER_CLOCK_BUSCLK,
+    .divideRatio = DL_TIMER_CLOCK_DIVIDE_1,
+    .prescale    = 1U,
+};
+
+/*
+ * Timer load value (where the counter starts from) is calculated as (timerPeriod * timerClockFreq) - 1
+ * DAC_WAVE_TIMER_INST_LOAD_VALUE = (1 ms * 40000000 Hz) - 1
+ */
+static const DL_TimerG_TimerConfig gDAC_WAVE_TIMERTimerConfig = {
+    .period     = DAC_WAVE_TIMER_INST_LOAD_VALUE,
+    .timerMode  = DL_TIMER_TIMER_MODE_PERIODIC,
+    .startTimer = DL_TIMER_STOP,
+};
+
+SYSCONFIG_WEAK void SYSCFG_DL_DAC_WAVE_TIMER_init(void) {
+
+    DL_TimerG_setClockConfig(DAC_WAVE_TIMER_INST,
+        (DL_TimerG_ClockConfig *) &gDAC_WAVE_TIMERClockConfig);
+
+    DL_TimerG_initTimerMode(DAC_WAVE_TIMER_INST,
+        (DL_TimerG_TimerConfig *) &gDAC_WAVE_TIMERTimerConfig);
+    DL_TimerG_enableClock(DAC_WAVE_TIMER_INST);
+
+
+    DL_TimerG_enableEvent(DAC_WAVE_TIMER_INST, DL_TIMERG_EVENT_ROUTE_1, (DL_TIMERG_EVENT_ZERO_EVENT));
+
+    DL_TimerG_setPublisherChanID(DAC_WAVE_TIMER_INST, DL_TIMERG_PUBLISHER_INDEX_0, DAC_WAVE_TIMER_INST_PUB_0_CH);
+
+
+
+}
+
 
 static const DL_UART_Main_ClockConfig gUART_0ClockConfig = {
     .clockSel    = DL_UART_MAIN_CLOCK_BUSCLK,
@@ -440,8 +491,44 @@ SYSCONFIG_WEAK void SYSCFG_DL_DMA_CH0_init(void)
 {
     DL_DMA_initChannel(DMA, DMA_CH0_CHAN_ID , (DL_DMA_Config *) &gDMA_CH0Config);
 }
+static const DL_DMA_Config gDMA_DAC0Config = {
+    .transferMode   = DL_DMA_FULL_CH_REPEAT_SINGLE_TRANSFER_MODE,
+    .extendedMode   = DL_DMA_NORMAL_MODE,
+    .destIncrement  = DL_DMA_ADDR_UNCHANGED,
+    .srcIncrement   = DL_DMA_ADDR_INCREMENT,
+    .destWidth      = DL_DMA_WIDTH_HALF_WORD,
+    .srcWidth       = DL_DMA_WIDTH_HALF_WORD,
+    .trigger        = DAC12_INST_DMA_TRIGGER,
+    .triggerType    = DL_DMA_TRIGGER_TYPE_EXTERNAL,
+};
+
+SYSCONFIG_WEAK void SYSCFG_DL_DMA_DAC0_init(void)
+{
+    DL_DMA_initChannel(DMA, DMA_DAC0_CHAN_ID , (DL_DMA_Config *) &gDMA_DAC0Config);
+}
 SYSCONFIG_WEAK void SYSCFG_DL_DMA_init(void){
     SYSCFG_DL_DMA_CH0_init();
+    SYSCFG_DL_DMA_DAC0_init();
 }
 
+
+static const DL_DAC12_Config gDAC12Config = {
+    .outputEnable              = DL_DAC12_OUTPUT_ENABLED,
+    .resolution                = DL_DAC12_RESOLUTION_12BIT,
+    .representation            = DL_DAC12_REPRESENTATION_BINARY,
+    .voltageReferenceSource    = DL_DAC12_VREF_SOURCE_VDDA_VSSA,
+    .amplifierSetting          = DL_DAC12_AMP_ON,
+    .fifoEnable                = DL_DAC12_FIFO_ENABLED,
+    .fifoTriggerSource         = DL_DAC12_FIFO_TRIGGER_HWTRIG0,
+    .dmaTriggerEnable          = DL_DAC12_DMA_TRIGGER_ENABLED,
+    .dmaTriggerThreshold       = DL_DAC12_FIFO_THRESHOLD_TWO_QTRS_EMPTY,
+    .sampleTimeGeneratorEnable = DL_DAC12_SAMPLETIMER_DISABLE,
+    .sampleRate                = DL_DAC12_SAMPLES_PER_SECOND_500,
+};
+SYSCONFIG_WEAK void SYSCFG_DL_DAC12_init(void)
+{
+    DL_DAC12_init(DAC0, (DL_DAC12_Config *) &gDAC12Config);
+    DL_DAC12_setSubscriberChanID(DAC0, DL_DAC12_SUBSCRIBER_INDEX_0, 2);
+    DL_DAC12_enable(DAC0);
+}
 

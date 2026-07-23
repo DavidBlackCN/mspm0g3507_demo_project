@@ -7,15 +7,17 @@
 当前入口：
 
 ```text
-source/hello_world.c -> Frequency_API_Init() / Frequency_API_Process()
+source/hello_world.c -> WaveDemo_Init() / WaveDemo_Process()
 ```
 
 当前行为：
 
 ```text
-主任务只运行 PA12 方波测频
-每次产生新结果时通过 UART0 打印频率和测量模式
-DAC8830 demo 不再初始化或运行
+主任务运行片内 DAC0 查表波形输出 demo
+DAC0 输出脚为 PA15，DMA_CH1 循环搬运 64 点缓冲区到 DAC FIFO
+TIMG6 零事件经事件通道 2 触发 DAC FIFO；主循环不需要轮询输出
+上电默认输出 1000 mVpp、1 kHz 正弦波；UART 不输出波形数据
+ADS8688、方波测频和 DAC8830 demo 保留，但当前不初始化或运行
 ```
 
 串口参数：
@@ -27,12 +29,23 @@ DAC8830 demo 不再初始化或运行
 复位后串口输出示例：
 
 ```text
-frequency demo boot, input=PA12
-frequency=1000.000 Hz mode=capture
-frequency=100000.000 Hz mode=gated
+WaveDemo_Init() 后 DAC0/PA15 持续输出默认正弦波
+调用 WaveDemo_Set() 后输出切换为请求的 Vpp、频率和波形
 ```
 
-以下为历史 DAC8830 验证记录，当前测频固件不运行 DAC8830：
+运行时参数接口：
+
+```c
+WaveDemo_Set(2000U, 1000U, WAVE_DEMO_SINE);      // 2.0 Vpp, 1 kHz 正弦
+WaveDemo_Set(1000U, 500U, WAVE_DEMO_SQUARE);     // 1.0 Vpp, 500 Hz 方波
+WaveDemo_Set(3300U, 50U, WAVE_DEMO_TRIANGLE);    // 3.3 Vpp, 50 Hz 三角波
+```
+
+`vppMilliVolt` 限制为 0–3300 mV，`frequencyHz` 限制为 1–15625 Hz；
+`WaveDemo_GetFrequencyMilliHz()` 可读取 TIMG6 分频取整后的实际频率。
+切换波形或 Vpp 时只重写 DMA 源缓冲区，DMA_CH1 不会被停用；切换瞬间最多可能看到一个由旧/新查表点组成的过渡周期，之后连续输出新波形。
+
+以下为历史 DAC8830 验证记录，当前 ADS8688 固件不运行 DAC8830：
 
 当 DAC8830 模块硬件量程设置为 `±10 V` 时，OUTA 预期现象：
 
@@ -64,13 +77,19 @@ frequency=100000.000 Hz mode=gated
 固件编译/链接: 成功
 生成镜像: build/Debug/MSPM0G3507.hex
 ADS8688 驱动: 已加入构建源列表并通过编译
+ADS8688 CH1 单通道 demo: 已编译/链接成功，待烧录和外部模块验证
 方波测频模块: SysConfig 生成成功，全部源码编译/链接成功
+片内 DAC0 波形 demo: SysConfig 已生成，全部源码编译/链接成功，待烧录和示波器验证
 已知后置任务问题: EIDE Copy ELF 任务使用 `cp`，在 Windows 下会失败
 ```
 
+本次构建的资源占用：FLASH 12192 B（9.30%），SRAM 912 B（2.78%）。
+
 `cp` 失败发生在 hex 生成之后，不影响烧录 `build/Debug/MSPM0G3507.hex`。
 
-最新测频优化尚未编译，按要求留给用户手动构建。优化内容：时基由内部 32 MHz SYSOSC 改为板载 40 MHz HFXT + SYSPLL 80 MHz；高频统计改为最近 10 个 100 ms 窗口的滑动和。SysConfig 1.26.2 已重新生成且无 warning，只有外围保留和 ADC 配置相关 info。
+本次 SysConfig 使用 1.26.2 重新生成，结果为 0 error、2 个 DAC12 引脚分配提示 warning（无建议解，已由配置明确使用 DAC0/PA15）；另有既有的 Flash、ADC 和外设低功耗保留 info。生成成功不代表 PA15 上已经观察到模拟输出。
+
+最新测频优化已随本次 Debug 构建通过编译/链接；其硬件验证仍待完成。优化内容：时基由内部 32 MHz SYSOSC 改为板载 40 MHz HFXT + SYSPLL 80 MHz；高频统计改为最近 10 个 100 ms 窗口的滑动和。
 
 高频实测发现约 150 kHz 以上开始偏低，例如输入 160 kHz 时显示约 152.5 kHz。原因已定位为高频边沿计数仍沿用捕获模式的 TIMA0 `/256` 分频，312.5 kHz TIMCLK 无法可靠同步更高频率的 CCP 输入。现已改为捕获模式使用 312.5 kHz、高频计数模式动态切换到 80 MHz；修复后按要求未自动编译，等待手动构建和 160 kHz 至 1 MHz 实测。
 
@@ -97,6 +116,17 @@ PA25 / ADC0 C2 -> 待测模拟信号
 GND            -> 信号地
 输入限制        -> 保持在 0 V 到 3.3 V 范围内
 ```
+
+### 片内 DAC 波形输出
+
+```text
+PA15 / DAC0 OUT -> 示波器探头尖端
+GND             -> 示波器地夹
+输出范围         -> 约 0 V 到 VDDA；本工程按 VDDA=3.3 V 限制 Vpp
+推荐负载         -> 高阻示波器或高阻后级，不能直接短路或驱动低阻负载
+```
+
+当前资源占用：DAC0、PA15、DMA_CH1、TIMG6 和事件通道 2。ADC0 的 DMA_CH0、TIMG0 和 TIMG7 保持原有归属。
 
 ### 方波测频输入
 
@@ -127,13 +157,15 @@ PB12 -> SCLK
 ### ADS8688 软件 SPI
 
 ```text
-PB13 -> DAISY / SDO-1
-PB14 -> SDO
-PB15 -> SDI
-PB16 -> SCLK
-PB17 -> nCS
-PB18 -> RST/PD
+PA0  -> DAISY / SDO-1
+PA1  -> SDO
+PA8  -> SDI
+PA9  -> SCLK
+PB15 -> nCS
+PB16 -> RST/PD
 ```
+
+以上 6 个信号脚集中在天猛星下方排针顶部的 2x4 区域；GPIO 由 ADS8688 软件驱动初始化。
 
 ### 用户 LED
 
@@ -151,8 +183,8 @@ PB22 -> 板载 LED，由 SysConfig 初始化；当前 DAC8830 demo 未使用
 | ADC0 + DMA | 已实现 | 1024 点，2 MSPS，单帧采样 |
 | FFT | 已实现 | CMSIS-DSP Q15 1024 点 CFFT |
 | DAC8830 | 已保留，当前不运行 | 可按需切回 OUTA 正弦 demo |
-| ADS8688 | 已移植，待硬件验证 | 软件 SPI，支持 program register 读写、手动通道读取和 AUTO_RST 8 通道扫描 |
-| 方波测频 | 当前激活，待硬件标定 | PA12 输入；低/中频 0.5 Hz 步进，高频 10 Hz 步进；UART0 打印 |
+| ADS8688 | 当前激活，待硬件验证 | 软件 SPI 手动读取 CH1，关闭 CH0 和 CH2-CH7，每约 100 ms 通过 UART0 打印原始码 |
+| 方波测频 | 已保留，待硬件标定 | PA12 输入；低/中频 0.5 Hz 步进，高频 10 Hz 步进；UART0 打印 |
 | 最终信号分离应用 | 尚未集成 | 需要结合 MSPM0 性能重新设计 API 状态机 |
 
 ## ADC/FFT 单帧模式
@@ -225,7 +257,11 @@ EIDE 后置 `cp` 任务在 Windows 下会失败，但 hex 已成功生成。
 当前固件是模块验证 demo，不是最终电赛应用。
 UART 输出是阻塞式，不要放进高速采样循环。
 ADC 输入必须保持在 MSPM0 ADC 允许范围内。
-ADS8688 默认引脚为 PB13-PB18，当前只完成源码和构建验证，尚未证明外部模块供电、接线、量程和读数正确。
+ADS8688 默认引脚为 PA0、PA1、PA8、PA9、PB15、PB16，当前只完成源码和构建验证，尚未证明外部模块供电、接线、量程和读数正确。
+首次烧录单通道固件后，实物只输出 `ads8688 demo boot`，说明异常发生在原 `ADS8688_Init()` 返回之前。当前诊断固件已拆分 GPIO、复位、寄存器写入和寄存器读回阶段输出，等待根据最后一条串口信息继续定位。
+第一版阶段诊断固件仍只输出 boot，已进一步把 GPIO 初始化拆成 01-17 编号操作；等待根据最后一个编号定位具体 PINCM、锁存或方向寄存器访问。
+实物细分日志停在 `ads8688 gpio 16 cs output`。该日志是在操作前打印，只能说明下一条语句是 PB15 输出使能；器件头文件和 DriverLib 均支持 PB15，不能据此判定引脚或接线错误。已保留原接线，并加入 NMI/HardFault 串口诊断以确认 CPU 是否进入异常处理。
+进一步对照确认 PB15 主动输出高电平时 CPU 仍运行，但板载 UART 暂时不可用；PB15 拉低后 UART 恢复。nCS 已改为开漏式控制：低电平主动驱动，高电平释放为高阻并使用内部上拉，不改变原接线。
 方波测频已通过 SysConfig、编译和链接验证，尚未使用信号源/频率计完成 1 Hz-1 MHz 全量程硬件标定。
 旧版 SYSOSC 时基在 10 kHz 实测显示 9890-9900 Hz；本次 HFXT 和 1 s 滑动窗口优化完成后尚待重新实测。
 PA12 只允许符合 MSPM0 数字 IO 规格的 0 V-3.3 V 方波，外部高压或负压信号必须先限幅和整形。
@@ -238,7 +274,7 @@ MSPM0G3507 没有 FPU，浮点计算要谨慎使用。
 1. 用校准信号源依次输入 1 Hz、10 Hz、1 kHz、10 kHz、100 kHz、1 MHz，记录测频误差和量程切换稳定性。
 2. 用示波器确认 DAC8830 OUTA 正弦的实际幅度和频率，并记录结果。
 3. 决定最终信号题输出使用 DAC8830 还是 AD9833，或两者各自承担不同角色。
-4. 按实际 ADS8688 模块接线核对 PB13-PB18，先用 `ADS8688Demo_API` 观察 8 通道 raw code 是否随输入变化。
+4. 按实际 ADS8688 模块接线核对 PA0、PA1、PA8、PA9、PB15、PB16，先用诊断固件确认是否出现 `fault nmi ...` 或 `fault hardfault`，再观察 CH1 raw code 是否随输入变化。
 5. 增加一个集中配置或编译开关，用于选择当前激活 demo。
 6. 用已知频率输入重新验证 ADC/FFT 误差。
 7. 在单模块都稳定后，再设计最终信号分离 API 状态机。

@@ -16,12 +16,13 @@ ADS8688 外部 8 通道 ADC，软件 SPI 控制
 ADC0 定时触发采样，TIMER_0 事件 + DMA CH0
 CMSIS-DSP Q15 1024 点 FFT 频谱分析
 PA12 方波频率测量，范围 1 Hz-1 MHz
+片内 DAC0 查表输出，支持正弦/方波/三角波、Vpp 和频率调节
 ```
 
 当前激活固件：
 
 ```text
-Frequency demo: PA12 方波测频并通过 UART0 持续打印
+片内 DAC demo: PA15 输出 64 点查表波形，DAC FIFO 由 DMA_CH1 循环填充
 ```
 
 ## 2. 分层规则
@@ -53,16 +54,16 @@ HDL 负责外部芯片和它们专用的软件 SPI 引脚。
 当前入口：
 
 ```c
-#include "API/Frequency_API.h"
+#include "API/WaveDemo_API.h"
 #include "ti_msp_dl_config.h"
 
 int main(void)
 {
     SYSCFG_DL_init();
-    Frequency_API_Init();
+    WaveDemo_Init();
 
     while (1) {
-        Frequency_API_Process();
+        WaveDemo_Process();
     }
 }
 ```
@@ -82,7 +83,37 @@ DMA_CH0:  ADC0 结果搬运到 SRAM 帧缓冲区
 LED:      PB22
 FREQ_CAPTURE: TIMA0 CCP3 / PA12，输入捕获或边沿计数
 FREQ_GATE:    TIMG7，100 ms 高频门控
+DAC_WAVE_TIMER: TIMG6，经事件通道 2 触发 DAC FIFO
+DAC0:      PA15 输出，12 bit、VDDA/VSSA 参考、FIFO + DMA_CH1
 ```
+
+## 4.1 片内 DAC 波形输出
+
+相关文件：
+
+```text
+source/API/WaveDemo_API.c
+source/API/WaveDemo_API.h
+empty_mspm0g3507.syscfg
+```
+
+接线与测试：
+
+```text
+PA15 / DAC0 OUT -> 示波器 CH1 探头尖端
+开发板 GND      -> 示波器地夹
+示波器建议       -> DC 耦合、10x 探头、高阻输入
+```
+
+初始化后默认输出 1000 mVpp、1 kHz 正弦波。前台调用接口即可改参：
+
+```c
+WaveDemo_Set(2000U, 1000U, WAVE_DEMO_SINE);
+WaveDemo_Set(1000U, 500U, WAVE_DEMO_SQUARE);
+WaveDemo_Set(3300U, 50U, WAVE_DEMO_TRIANGLE);
+```
+
+参数范围为 0–3300 mVpp、1–15625 Hz。`WaveDemo_GetFrequencyMilliHz()` 返回定时器分频取整后的实际频率（mHz）。波形/Vpp 更新只重写 DMA_CH1 的循环源缓冲区，不停止 DMA；由于 DMA 同时读取该缓冲区，切换附近可有一个过渡周期，不能将它当作相位连续或无毛刺切换。
 
 当前调试阶段没有启用低功耗 standby 策略，目的是避免 SWD/MEM-AP 访问异常。
 
@@ -227,13 +258,15 @@ source/API/ADS8688Demo_API.h
 默认接线：
 
 ```text
-PB13 -> ADS8688 DAISY / SDO-1
-PB14 -> ADS8688 SDO
-PB15 -> ADS8688 SDI
-PB16 -> ADS8688 SCLK
-PB17 -> ADS8688 nCS
-PB18 -> ADS8688 RST/PD
+PA0  -> ADS8688 DAISY / SDO-1
+PA1  -> ADS8688 SDO
+PA8  -> ADS8688 SDI
+PA9  -> ADS8688 SCLK
+PB15 -> ADS8688 nCS
+PB16 -> ADS8688 RST/PD
 ```
+
+这组引脚避开当前工程其他模块的已占用引脚。GPIO 由 ADS8688 驱动初始化，不属于 SysConfig 生成配置。
 
 驱动从 STM32F103 参考代码移植而来，保留 MSB first 软件 SPI 时序，并提供：
 
@@ -247,7 +280,9 @@ ADS8688_ReadAutoRstData(buffer, 8);
 ADS8688_ReadManualChannel(channel);
 ```
 
-`ADS8688Demo_API` 默认使能 CH0-CH7，所有通道退出低功耗，量程设为 `0.625*Vref`，然后进入 AUTO_RST 自动扫描模式并通过 UART 打印 8 个 raw code。当前主入口没有激活它；需要验证 ADS8688 时，把 `source/hello_world.c` 切到 `ADS8688Demo_Init()` / `ADS8688Demo_Process()`。
+`ADS8688Demo_API` 默认只启用 CH1，关闭 CH0 和 CH2-CH7，把 CH1 量程设为 `0.625*Vref`，然后使用手动通道模式读取并通过 UART 打印一个 raw code。当前主入口已激活该 demo，每约 100 ms 输出一行数据。底层驱动的 AUTO_RST 自动扫描和其他通道接口仍然保留。
+
+初始化期间会依次输出 GPIO、复位、寄存器写入和寄存器读回阶段信息。若串口在某一阶段停止，最后一条完整信息可用于区分 GPIO 访问、复位时序、SPI 写入和 SDO 读取问题。
 
 注意：ADS8688 是外部高压输入 ADC 模块，测试前必须确认模块供电、模拟输入量程、GND 共地、数字 IO 电平和通道输入没有超过模块允许范围。
 
@@ -298,7 +333,7 @@ while (1) {
 }
 ```
 
-结果使用整数毫赫兹，避免 Cortex-M0+ 在主测量链路中进行浮点运算。当前入口只运行测频 demo，每次产生新测量结果时在主循环中打印，定时器中断内不执行 UART 操作。
+结果使用整数毫赫兹，避免 Cortex-M0+ 在主测量链路中进行浮点运算。当前入口未运行测频 demo；切回该 demo 后，每次产生新测量结果时在主循环中打印，定时器中断内不执行 UART 操作。
 
 当前时基参考 STM32 示例工程使用外部 HSE 的做法，改为天猛星板载 40 MHz HFXT。此前内部 32 MHz SYSOSC 实测在 10 kHz 输入下显示约 9890-9900 Hz，属于约 1% 的系统时基偏差。高频滑动窗口在累计满 1 s 后开始输出，此后每 100 ms 更新一次，可抑制单个 100 ms 门宽的边沿量化跳变。烧录后需要执行系统复位，避免 PLL 配置未完全生效。
 
