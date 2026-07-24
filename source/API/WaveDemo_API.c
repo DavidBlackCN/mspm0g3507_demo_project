@@ -3,10 +3,14 @@
 #include "ti_msp_dl_config.h"
 #include <stdint.h>
 
-#define WAVE_DEMO_TABLE_LEN          (64U)
+#define WAVE_DEMO_TABLE_LEN         (256U)
+#define WAVE_DEMO_SINE_BASE_LEN      (64U)
 #define WAVE_DEMO_VDDA_MV          (3300U)
 #define WAVE_DEMO_MIN_FREQUENCY_HZ     (1U)
-#define WAVE_DEMO_MAX_FREQUENCY_HZ (15625U)
+/* Keep the external DAC FIFO trigger at or below the 1 MS/s DAC limit. */
+#define WAVE_DEMO_MAX_SAMPLE_RATE_HZ (1000000U)
+#define WAVE_DEMO_MAX_FREQUENCY_HZ \
+    (WAVE_DEMO_MAX_SAMPLE_RATE_HZ / WAVE_DEMO_TABLE_LEN)
 #define WAVE_DEMO_TIMER_CLOCK_HZ ((uint32_t) CPUCLK_FREQ)
 #define WAVE_DEMO_TIMER_MAX_COUNT  (65536U)
 
@@ -14,7 +18,8 @@ static uint16_t gWaveBuffer[WAVE_DEMO_TABLE_LEN];
 static uint32_t gActualFrequencyMilliHz;
 static uint16_t gTimerPrescale;
 
-static const int16_t gSineQ15[WAVE_DEMO_TABLE_LEN] = {
+/* 64-point base table, linearly interpolated to the 256 DAC update points. */
+static const int16_t gSineQ15[WAVE_DEMO_SINE_BASE_LEN] = {
     0, 3212, 6393, 9512, 12539, 15446, 18204, 20787,
     23170, 25329, 27245, 28898, 30273, 31356, 32137, 32609,
     32767, 32609, 32137, 31356, 30273, 28898, 27245, 25329,
@@ -27,26 +32,37 @@ static const int16_t gSineQ15[WAVE_DEMO_TABLE_LEN] = {
 
 static int16_t wave_demo_get_q15(uint32_t index, WaveDemo_Waveform waveform)
 {
+    uint32_t quarter;
+
     if (waveform == WAVE_DEMO_SQUARE) {
         return (index < (WAVE_DEMO_TABLE_LEN / 2U)) ? 32767 : -32767;
     }
 
+    quarter = WAVE_DEMO_TABLE_LEN / 4U;
     if (waveform == WAVE_DEMO_TRIANGLE) {
-        if (index < (WAVE_DEMO_TABLE_LEN / 4U)) {
-            return (int16_t) ((int32_t) index * 2048);
+        if (index < quarter) {
+            return (int16_t) (((int32_t) index * 32767) / (int32_t) quarter);
         }
-        if (index < (3U * WAVE_DEMO_TABLE_LEN / 4U)) {
-            if (index < (WAVE_DEMO_TABLE_LEN / 2U)) {
-                return (int16_t) (32767 -
-                    (int32_t) (index - WAVE_DEMO_TABLE_LEN / 4U) * 2048);
-            }
-            return (int16_t) (-(int32_t) (index - WAVE_DEMO_TABLE_LEN / 2U) * 2048);
+        if (index < 2U * quarter) {
+            return (int16_t) (32767 - (((int32_t) (index - quarter) * 32767) /
+                (int32_t) quarter));
         }
-        return (int16_t) (-32767 +
-            (int32_t) (index - 3U * WAVE_DEMO_TABLE_LEN / 4U) * 2048);
+        if (index < 3U * quarter) {
+            return (int16_t) (-(((int32_t) (index - 2U * quarter) * 32767) /
+                (int32_t) quarter));
+        }
+        return (int16_t) (-32767 + (((int32_t) (index - 3U * quarter) * 32767) /
+            (int32_t) quarter));
     }
 
-    return gSineQ15[index];
+    {
+        uint32_t base = index >> 2U;
+        uint32_t fraction = index & 0x3U;
+        int32_t first = gSineQ15[base];
+        int32_t second = gSineQ15[(base + 1U) & (WAVE_DEMO_SINE_BASE_LEN - 1U)];
+
+        return (int16_t) (first + ((second - first) * (int32_t) fraction) / 4);
+    }
 }
 
 static void wave_demo_update_buffer(uint32_t vppMilliVolt,

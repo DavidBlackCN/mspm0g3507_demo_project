@@ -13,6 +13,7 @@ does not define a command protocol; --command is kept for demos that do.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import time
 from typing import Iterable
@@ -26,6 +27,8 @@ except ImportError as exc:
 
 DEFAULT_BAUDRATE = 115200
 READ_TIMEOUT_S = 0.05
+VALID_RESULT_RE = re.compile(
+    rb"RESULT\s+id=\d+\s+valid=1[^\r\n]*\s+flags=0x0000[^\r\n]*\r?\n")
 
 
 def print_ports() -> None:
@@ -44,7 +47,10 @@ def receive_for(port: serial.Serial, duration_s: float) -> bytes:
         data = port.read(port.in_waiting or 1)
         if data:
             received.extend(data)
-            print(data.decode("utf-8", errors="replace"), end="", flush=True)
+            # Keep raw UART diagnostics observable on Windows consoles whose
+            # legacy code page cannot encode UTF-8 replacement characters.
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
     return bytes(received)
 
 
@@ -54,6 +60,29 @@ def send_command(port: serial.Serial, command: str, response_wait_s: float) -> b
     port.write(payload)
     port.flush()
     return receive_for(port, response_wait_s)
+
+
+def send_command_wait_valid_result(port: serial.Serial, command: str,
+                                   timeout_s: float) -> tuple[bytes, bool]:
+    """Send one command and wait until the MCU publishes a valid THD result."""
+    payload = command.encode("utf-8") + b"\r\n"
+    print(f">>> {command}")
+    port.write(payload)
+    port.flush()
+
+    deadline = time.monotonic() + timeout_s
+    received = bytearray()
+    while time.monotonic() < deadline:
+        data = port.read(port.in_waiting or 1)
+        if data:
+            received.extend(data)
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            if VALID_RESULT_RE.search(received):
+                print("WAIT_RESULT valid=1 flags=0x0000")
+                return bytes(received), True
+    print("WAIT_RESULT timeout", file=sys.stderr)
+    return bytes(received), False
 
 
 def run_interactive(port: serial.Serial, response_wait_s: float) -> None:
@@ -81,6 +110,10 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
                         help="Seconds to monitor immediately after opening (default: 0.5)")
     parser.add_argument("--response-wait", type=float, default=1.0,
                         help="Seconds to monitor after each command (default: 1.0)")
+    parser.add_argument("--wait-valid-result", action="store_true",
+                        help="Wait for RESULT valid=1 with flags=0x0000 after each command")
+    parser.add_argument("--result-timeout", type=float, default=10.0,
+                        help="Maximum seconds for --wait-valid-result (default: 10.0)")
     return parser.parse_args(argv)
 
 
@@ -105,7 +138,13 @@ def main(argv: Iterable[str] | None = None) -> int:
                 receive_for(port, args.boot_wait)
             if args.command:
                 for command in args.command:
-                    send_command(port, command, args.response_wait)
+                    if args.wait_valid_result:
+                        _, valid = send_command_wait_valid_result(
+                            port, command, args.result_timeout)
+                        if not valid:
+                            return 1
+                    else:
+                        send_command(port, command, args.response_wait)
             else:
                 run_interactive(port, args.response_wait)
     except serial.SerialException as exc:

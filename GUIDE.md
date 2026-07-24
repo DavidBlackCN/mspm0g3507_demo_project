@@ -14,7 +14,7 @@ AD9833 外部 DDS，软件 SPI 控制
 DAC8830 外部 DAC，软件 SPI 控制
 ADS8688 外部 8 通道 ADC，软件 SPI 控制
 ADC0 定时触发采样，TIMER_0 事件 + DMA CH0
-CMSIS-DSP Q15 1024 点 FFT 频谱分析
+CMSIS-DSP Q15 2048 点 FFT、1～5 次谐波功率积分和 THD
 PA12 方波频率测量，范围 1 Hz-1 MHz
 片内 DAC0 查表输出，支持正弦/方波/三角波、Vpp 和频率调节
 ```
@@ -22,7 +22,7 @@ PA12 方波频率测量，范围 1 Hz-1 MHz
 当前激活固件：
 
 ```text
-片内 DAC demo: PA15 输出 64 点查表波形，DAC FIFO 由 DMA_CH1 循环填充
+DAC demo: PA15/DAC0 经 TIMG6、DAC FIFO 和 DMA_CH1 连续输出默认 1000 mVpp、1 kHz 正弦波
 ```
 
 ## 2. 分层规则
@@ -113,7 +113,7 @@ WaveDemo_Set(1000U, 500U, WAVE_DEMO_SQUARE);
 WaveDemo_Set(3300U, 50U, WAVE_DEMO_TRIANGLE);
 ```
 
-参数范围为 0–3300 mVpp、1–15625 Hz。`WaveDemo_GetFrequencyMilliHz()` 返回定时器分频取整后的实际频率（mHz）。波形/Vpp 更新只重写 DMA_CH1 的循环源缓冲区，不停止 DMA；由于 DMA 同时读取该缓冲区，切换附近可有一个过渡周期，不能将它当作相位连续或无毛刺切换。
+每周期 256 个 DAC 更新点；参数范围为 0–3300 mVpp、1–3906 Hz，运行时 TIMG6 触发频率为 `输出频率 × 256`，并限制在 1 MS/s 以内。`WaveDemo_GetFrequencyMilliHz()` 返回定时器分频取整后的实际频率（mHz）。波形/Vpp 更新只重写 DMA_CH1 的循环源缓冲区，不停止 DMA；由于 DMA 同时读取该缓冲区，切换附近可有一个过渡周期，不能将它当作相位连续或无毛刺切换。
 
 当前调试阶段没有启用低功耗 standby 策略，目的是避免 SWD/MEM-AP 访问异常。
 
@@ -374,13 +374,13 @@ source/API/ADC_API.h
 ADC 输入:    ADC0 C2 / PA25
 分辨率:      12 bit
 参考电压:    VDDA，代码中按 3.3 V 处理
-帧长度:      1024 点
-采样率:      2 MSPS
+粗测帧:      4096 点，2 MSPS
+精测帧:      2048 点，按基频动态设为 min(2 MSPS, 32 × 基频)
 触发源:      TIMG0 事件
 DMA:         CH0, ADCMEM0 -> SRAM
 ```
 
-`ADC_API` 执行单帧采样，采样完成后打印原始电压，再执行 FFT 并打印频谱和摘要，然后停止。
+`ADC_API` 保留为旧的单帧频谱验证 demo。当前 `THD_API` 使用同一 ADC/DMA 资源完成粗测与精测，不在采样期间输出原始数据。
 
 UART 无法实时承载 2 MSPS 连续数据流。打印必须发生在采样停止之后。
 
@@ -399,12 +399,12 @@ source/BLL/FFT_BLL.h
 
 ```text
 CMSIS-DSP Q15 CFFT
-FFT 长度: 1024
-频谱长度: 512
+FFT 长度: 2048
+频谱长度: 1024
 Hanning 窗
 FFT 前去均值
-主峰和第二峰检测
-主峰 bin 使用三点抛物线插值
+基波峰值搜索和三点插值
+基波及 2～5 次谐波附近的 Q15 复数功率积分
 ```
 
 MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不够，应优先考虑：
@@ -416,7 +416,36 @@ MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不�
 用编译开关控制调试打印
 ```
 
-## 12. 新功能开发流程
+## 12. THD USB-to-TTL 使用方法
+
+接线：
+
+```text
+PA10 / UART0 TX -> USB-to-TTL RXD
+PA11 / UART0 RX <- USB-to-TTL TXD
+开发板 GND      -> USB-to-TTL GND
+USB-to-TTL VCC  -> 不连接
+USB-to-TTL 逻辑 -> 3.3 V
+```
+
+待测信号经模拟前端送入 PA25 / ADC0 C2。直接软件验证时，发生器必须与开发板共地，输出增加约 1.65 V DC Offset，且始终保持在 0～3.3 V；该直连方式不替代低幅度正式前端。
+
+串口为 115200 8N1，命令以 CRLF 结束：
+
+```powershell
+python .\Tools\serial_tool.py --list
+python .\Tools\serial_tool.py --port COM6 --command "help"
+python .\Tools\serial_tool.py --port COM6 --command "measure" --response-wait 10
+python .\Tools\serial_tool.py --port COM6 --command "result"
+python .\Tools\serial_tool.py --port COM6 --command "harmonics"
+python .\Tools\serial_tool.py --port COM6 --command "wave"
+```
+
+`measure` 自动完成 4096 点粗测、2048 点精测和 1～5 次谐波处理。完成后输出 `RESULT`，有效结果随后输出 `HARMONICS`；`wave` 按需输出 64 点单周期 ADC 码。`capture_ms` 仅表示两帧采样窗口总时长，不是包含 FFT 和串口发送的端到端耗时。
+
+当前命令：`help`、`version`、`status`、`measure`、`result`、`harmonics`、`wave` 和 `abort`。测量期间再次发 `measure` 会返回 busy；`abort` 仅停止正在进行的 ADC 帧。
+
+## 13. 新功能开发流程
 
 建议按这个顺序添加新功能：
 
@@ -428,7 +457,7 @@ MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不�
 
 在新模块通过 UART、VOFA、示波器或逻辑分析仪验证之前，不要急着把它混入最终 ADC/FFT/DAC 集成流程。
 
-## 13. 自动编译、烧录与 USB 串口
+## 14. 自动编译、烧录与 USB 串口
 
 仓库根目录 `Tools/` 已提供 EIDE 构建、CMSIS-DAP/OpenOCD 烧录和 UART0 串口脚本。首次使用时复制 `Tools/config/local.ps1.example` 为 Git 忽略的 `Tools/config/local.ps1`，并填写本机工具路径。
 
@@ -437,7 +466,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\build.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tools\flash.ps1
 python .\Tools\serial_tool.py --list
 python .\Tools\serial_tool.py --port COM6
+python .\Tools\serial_tool.py --port COM6 --command "measure" --wait-valid-result --result-timeout 10
 ```
 
-`build.ps1` 使用本工程 `build/Debug/builder.params`，并验证 `build/Debug/MSPM0G3507.hex` 已生成。`flash.ps1` 总是先构建，再经 CMSIS-DAP、`mspm0l.cfg` 和 OpenOCD 执行编程、校验和复位；仅在确认探针和用户明确授权烧录后调用。串口脚本默认 UART0 的 PA10/PA11、115200 8N1，端口号应先由 `--list` 确认。
+`build.ps1` 使用本工程 `build/Debug/builder.params`，并验证 `build/Debug/MSPM0G3507.hex` 已生成。`flash.ps1` 总是先构建，再经 CMSIS-DAP、`mspm0l.cfg` 和 OpenOCD 执行编程、校验和复位；仅在确认探针和用户明确授权烧录后调用。串口脚本默认 UART0 的 PA10/PA11、115200 8N1，端口号应先由 `--list` 确认。对自动扫点，使用 `--wait-valid-result`：脚本会等待完整的 `RESULT valid=1 ... flags=0x0000` 行或在 `--result-timeout` 后报超时，不能以固定延时替代该判定。
 

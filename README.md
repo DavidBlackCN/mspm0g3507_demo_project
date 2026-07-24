@@ -2,7 +2,7 @@
 
 本仓库是面向电赛信号题的 MSPM0G3507 基础固件项目。当前目标开发板是立创天猛星 MSPM0G3507，不是旧 README 中提到的模板板卡。
 
-当前固件入口是片内 DAC0 波形输出 demo：DMA 循环向 DAC FIFO 搬运 64 点查表缓冲区，TIMG6 事件决定输出频率。方波测频、DAC8830、UART/VOFA、ADS8688、AD9833、ADC+DMA 和 Q15 FFT 等模块仍保留在工程中，但主任务不运行这些 demo。
+当前固件入口是片内 DAC 波形 demo：DAC0 通过 PA15 输出默认 1000 mVpp、1 kHz 正弦波，TIMG6、DAC FIFO 和 DMA_CH1 连续运行。THD、ADS8688、测频和其他 demo 均保留，但当前主任务不初始化或运行它们。
 
 ## 硬件目标
 
@@ -27,15 +27,7 @@ while (1) {
 }
 ```
 
-默认输出为 PA15 上的 1000 mVpp、1 kHz 正弦波，不需要主循环参与 DMA 或 DAC 输出。用户在前台代码中调用：
-
-```c
-WaveDemo_Set(2000U, 1000U, WAVE_DEMO_SINE);
-WaveDemo_Set(1000U, 500U, WAVE_DEMO_SQUARE);
-WaveDemo_Set(3300U, 50U, WAVE_DEMO_TRIANGLE);
-```
-
-`vppMilliVolt` 的有效范围为 0–3300 mV，`frequencyHz` 的有效范围为 1–15625 Hz；频率取整后的实际值可由 `WaveDemo_GetFrequencyMilliHz()` 获取。波形/Vpp 切换只改 DMA 循环源缓冲区，不停 DMA。
+默认输出为 PA15 的 1000 mVpp、1 kHz 正弦波；切换 Vpp、频率或波形使用 `WaveDemo_Set()`。THD 的 UART 命令实现仍保留在 `THD_API`，但当前不响应命令。
 
 ## 项目结构
 
@@ -61,13 +53,14 @@ HDL: 封装 AD9833、DAC8830 等外部芯片
 
 | 模块 | 文件 | 当前状态 |
 | --- | --- | --- |
-| UART 输出 | `FML/USART_FML.*`, `BLL/USART_BLL.*` | 可用，UART0 阻塞发送 |
-| 片内 DAC 波形输出 | `API/WaveDemo_API.*` | 当前激活；PA15、DAC0 FIFO + DMA_CH1、TIMG6 事件，正弦/方波/三角波 |
+| UART 命令/输出 | `FML/USART_FML.*`, `BLL/USART_BLL.*` | 已保留；当前 DAC demo 不使用命令协议 |
+| THD 测量 | `API/THD_API.*`, `BLL/THD_BLL.*`, `FML/ADC_FML.*`, `FML/FFT_FML.*` | 已保留，当前主任务不运行 |
+| 片内 DAC 波形输出 | `API/WaveDemo_API.*` | 当前激活；默认 1 kHz、1000 mVpp 正弦波 |
 | AD9833 DDS | `HDL/MySPI.*`, `HDL/AD9833.*`, `API/AD9833Demo_API.*` | 已移植，之前验证过 1 kHz 正弦 |
 | ADC 帧采样 | `FML/ADC_FML.*`, `BLL/ADC_BLL.*`, `API/ADC_API.*` | 已实现单帧采样 |
-| FFT 频谱 | `FML/FFT_FML.*`, `BLL/FFT_BLL.*` | CMSIS-DSP Q15 1024 点 CFFT |
+| FFT 频谱 | `FML/FFT_FML.*`, `BLL/FFT_BLL.*` | CMSIS-DSP Q15 2048 点 CFFT |
 | DAC8830 输出 | `HDL/DAC8830_SPI.*`, `HDL/DAC8830.*`, `API/DAC8830Demo_API.*` | 已保留，当前主任务不运行 |
-| ADS8688 采集 | `HDL/ADS8688.*`, `API/ADS8688Demo_API.*` | 当前激活 demo，软件 SPI 手动读取 CH1 并打印原始码 |
+| ADS8688 采集 | `HDL/ADS8688.*`, `API/ADS8688Demo_API.*` | 已保留，当前主任务不运行 |
 | 方波测频 | `FML/Frequency_FML.*`, `BLL/Frequency_BLL.*`, `API/Frequency_API.*` | 已保留，PA12 输入并通过 UART 打印 |
 
 ## 引脚表
@@ -75,10 +68,11 @@ HDL: 封装 AD9833、DAC8830 等外部芯片
 ### UART0
 
 ```text
-PA10 / UART0 TX -> USB-TTL RX 或板载 CH340 RXD
-PA11 / UART0 RX <- USB-TTL TX 或板载 CH340 TXD
+PA10 / UART0 TX -> 外接 USB-to-TTL RXD
+PA11 / UART0 RX <- 外接 USB-to-TTL TXD
 GND             -> GND
 串口参数         -> 115200 8N1
+USB-to-TTL VCC   -> 不连接（开发板独立供电，适配器使用 3.3 V 逻辑）
 ```
 
 ### ADC 输入

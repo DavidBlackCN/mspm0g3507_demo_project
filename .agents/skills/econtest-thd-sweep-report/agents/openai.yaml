@@ -1,0 +1,4 @@
+interface:
+  display_name: "电赛 THD 扫点报告"
+  short_description: "仪器扫点、串口判定与可追溯 THD 报告生成"
+  default_prompt: "Use $econtest-thd-sweep-report to run a safe THD test sweep and generate a traceable report."

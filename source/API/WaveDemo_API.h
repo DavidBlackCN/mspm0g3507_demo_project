@@ -14,7 +14,8 @@ void WaveDemo_Init(void);
 
 /*
  * vppMilliVolt is limited to 0..3300 mV (VDDA reference).
- * frequencyHz is limited to 1..15625 Hz. Shape/Vpp updates rewrite only the
+ * 256 DAC updates are emitted per cycle; frequencyHz is limited to 1..3906 Hz
+ * so the external DAC trigger does not exceed 1 MS/s. Shape/Vpp updates rewrite only the
  * repeating DMA source buffer; DMA_CH1 remains enabled during the update.
  */
 void WaveDemo_Set(uint32_t vppMilliVolt, uint32_t frequencyHz,

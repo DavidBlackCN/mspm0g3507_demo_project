@@ -16,3 +16,9 @@
 # eide template
 *.ept
 *.eide-template
+
+# artifacts
+/artifacts
+
+# caches
+__pycache__

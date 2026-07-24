@@ -1,0 +1,4 @@
+interface:
+  display_name: "MSPM0 THD 测量"
+  short_description: "MSPM0G3507 ADC THD 固件实现与验证"
+  default_prompt: "Use $mspm0-thd-measurement to inspect, implement, or validate the MSPM0G3507 THD measurement firmware."
