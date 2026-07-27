@@ -94,6 +94,9 @@ python .\Tools\serial_tool.py --port COM6 --command "status"
 
 ## 烧录、调试与硬件边界
 
+- 禁止修改、擦除或写入 MSPM0 NONMAIN 区域。
+- 禁止关闭 SWD、Mass Erase、Factory Reset 或 Debug Access。
+- 除非用户明确要求，否则不得操作芯片安全配置。
 - 烧录或侵入式调试前，先识别实际连接的探针，并核对 EIDE/OpenOCD 配置；探针未知、存在多个候选或配置冲突时先询问用户。
 - 未经用户明确要求，不主动烧录、复位目标板或启动侵入式调试。
 - 新增外部模块驱动前，先确认数据手册、接线、供电、逻辑电平、协议模式、地址/复位脚和时序要求。
