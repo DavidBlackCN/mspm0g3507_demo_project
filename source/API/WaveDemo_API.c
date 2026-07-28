@@ -3,18 +3,19 @@
 #include "ti_msp_dl_config.h"
 #include <stdint.h>
 
-#define WAVE_DEMO_TABLE_LEN         (256U)
+#define WAVE_DEMO_MAX_TABLE_LEN     (256U)
+#define WAVE_DEMO_MIN_TABLE_LEN      (16U)
 #define WAVE_DEMO_SINE_BASE_LEN      (64U)
 #define WAVE_DEMO_VDDA_MV          (3300U)
 #define WAVE_DEMO_MIN_FREQUENCY_HZ     (1U)
 /* Keep the external DAC FIFO trigger at or below the 1 MS/s DAC limit. */
 #define WAVE_DEMO_MAX_SAMPLE_RATE_HZ (1000000U)
 #define WAVE_DEMO_MAX_FREQUENCY_HZ \
-    (WAVE_DEMO_MAX_SAMPLE_RATE_HZ / WAVE_DEMO_TABLE_LEN)
+    (WAVE_DEMO_MAX_SAMPLE_RATE_HZ / WAVE_DEMO_MIN_TABLE_LEN)
 #define WAVE_DEMO_TIMER_CLOCK_HZ ((uint32_t) CPUCLK_FREQ)
 #define WAVE_DEMO_TIMER_MAX_COUNT  (65536U)
 
-static uint16_t gWaveBuffer[WAVE_DEMO_TABLE_LEN];
+static uint16_t gWaveBuffer[WAVE_DEMO_MAX_TABLE_LEN];
 static uint32_t gActualFrequencyMilliHz;
 static uint16_t gTimerPrescale;
 
@@ -30,42 +31,70 @@ static const int16_t gSineQ15[WAVE_DEMO_SINE_BASE_LEN] = {
     -23170, -20787, -18204, -15446, -12539, -9512, -6393, -3212
 };
 
-static int16_t wave_demo_get_q15(uint32_t index, WaveDemo_Waveform waveform)
+static uint32_t wave_demo_clamp_frequency(uint32_t frequencyHz)
 {
-    uint32_t quarter;
+    if (frequencyHz < WAVE_DEMO_MIN_FREQUENCY_HZ) {
+        return WAVE_DEMO_MIN_FREQUENCY_HZ;
+    }
+    if (frequencyHz > WAVE_DEMO_MAX_FREQUENCY_HZ) {
+        return WAVE_DEMO_MAX_FREQUENCY_HZ;
+    }
+    return frequencyHz;
+}
+
+static uint32_t wave_demo_get_table_length(uint32_t frequencyHz)
+{
+    uint32_t tableLength = WAVE_DEMO_MAX_SAMPLE_RATE_HZ / frequencyHz;
+
+    if (tableLength > WAVE_DEMO_MAX_TABLE_LEN) {
+        return WAVE_DEMO_MAX_TABLE_LEN;
+    }
+    if (tableLength < WAVE_DEMO_MIN_TABLE_LEN) {
+        return WAVE_DEMO_MIN_TABLE_LEN;
+    }
+    return tableLength;
+}
+
+static int16_t wave_demo_get_q15(uint32_t index, uint32_t tableLength,
+                                 WaveDemo_Waveform waveform)
+{
+    uint32_t phase;
 
     if (waveform == WAVE_DEMO_SQUARE) {
-        return (index < (WAVE_DEMO_TABLE_LEN / 2U)) ? 32767 : -32767;
+        return (index < (tableLength / 2U)) ? 32767 : -32767;
     }
 
-    quarter = WAVE_DEMO_TABLE_LEN / 4U;
     if (waveform == WAVE_DEMO_TRIANGLE) {
-        if (index < quarter) {
-            return (int16_t) (((int32_t) index * 32767) / (int32_t) quarter);
+        phase = index * 4U;
+        if (phase < tableLength) {
+            return (int16_t) ((phase * 32767U) / tableLength);
         }
-        if (index < 2U * quarter) {
-            return (int16_t) (32767 - (((int32_t) (index - quarter) * 32767) /
-                (int32_t) quarter));
+        if (phase < 2U * tableLength) {
+            return (int16_t) (32767 - (((phase - tableLength) * 32767U) /
+                tableLength));
         }
-        if (index < 3U * quarter) {
-            return (int16_t) (-(((int32_t) (index - 2U * quarter) * 32767) /
-                (int32_t) quarter));
+        if (phase < 3U * tableLength) {
+            return (int16_t) (-((int32_t) ((phase - 2U * tableLength) * 32767U) /
+                (int32_t) tableLength));
         }
-        return (int16_t) (-32767 + (((int32_t) (index - 3U * quarter) * 32767) /
-            (int32_t) quarter));
+        return (int16_t) (-32767 + (((phase - 3U * tableLength) * 32767U) /
+            tableLength));
     }
 
     {
-        uint32_t base = index >> 2U;
-        uint32_t fraction = index & 0x3U;
+        uint32_t scaledIndex = index * WAVE_DEMO_SINE_BASE_LEN;
+        uint32_t base = scaledIndex / tableLength;
+        uint32_t fraction = scaledIndex % tableLength;
         int32_t first = gSineQ15[base];
         int32_t second = gSineQ15[(base + 1U) & (WAVE_DEMO_SINE_BASE_LEN - 1U)];
 
-        return (int16_t) (first + ((second - first) * (int32_t) fraction) / 4);
+        return (int16_t) (first + ((second - first) * (int32_t) fraction) /
+            (int32_t) tableLength);
     }
 }
 
 static void wave_demo_update_buffer(uint32_t vppMilliVolt,
+                                    uint32_t tableLength,
                                     WaveDemo_Waveform waveform)
 {
     uint32_t index;
@@ -82,12 +111,11 @@ static void wave_demo_update_buffer(uint32_t vppMilliVolt,
     amplitudeCode = (vppMilliVolt * 4095U + WAVE_DEMO_VDDA_MV) /
                     (2U * WAVE_DEMO_VDDA_MV);
 
-    /* DMA remains enabled; this only makes the buffer rewrite atomic to CPU code. */
     primask = __get_PRIMASK();
     __disable_irq();
-    for (index = 0U; index < WAVE_DEMO_TABLE_LEN; index++) {
+    for (index = 0U; index < tableLength; index++) {
         int32_t code = 2048 +
-            ((int32_t) wave_demo_get_q15(index, waveform) *
+            ((int32_t) wave_demo_get_q15(index, tableLength, waveform) *
              (int32_t) amplitudeCode) / 32767;
 
         if (code < 0) {
@@ -100,7 +128,7 @@ static void wave_demo_update_buffer(uint32_t vppMilliVolt,
     __set_PRIMASK(primask);
 }
 
-static void wave_demo_set_frequency(uint32_t frequencyHz)
+static void wave_demo_set_frequency(uint32_t frequencyHz, uint32_t tableLength)
 {
     uint32_t desiredSampleRate;
     uint32_t prescale;
@@ -112,13 +140,7 @@ static void wave_demo_set_frequency(uint32_t frequencyHz)
         .prescale = 0U,
     };
 
-    if (frequencyHz < WAVE_DEMO_MIN_FREQUENCY_HZ) {
-        frequencyHz = WAVE_DEMO_MIN_FREQUENCY_HZ;
-    } else if (frequencyHz > WAVE_DEMO_MAX_FREQUENCY_HZ) {
-        frequencyHz = WAVE_DEMO_MAX_FREQUENCY_HZ;
-    }
-
-    desiredSampleRate = frequencyHz * WAVE_DEMO_TABLE_LEN;
+    desiredSampleRate = frequencyHz * tableLength;
     denominator = (uint64_t) desiredSampleRate * WAVE_DEMO_TIMER_MAX_COUNT;
     prescale = (uint32_t) (((uint64_t) WAVE_DEMO_TIMER_CLOCK_HZ + denominator - 1U) /
                            denominator);
@@ -138,8 +160,6 @@ static void wave_demo_set_frequency(uint32_t frequencyHz)
     }
 
     if (gTimerPrescale != prescale) {
-        /* Only TIMG6 pauses for a divider update; DMA_CH1 is never disabled. */
-        DL_TimerG_stopCounter(DAC_WAVE_TIMER_INST);
         DL_TimerG_disableClock(DAC_WAVE_TIMER_INST);
         clockConfig.prescale = (uint8_t) (prescale - 1U);
         DL_TimerG_setClockConfig(DAC_WAVE_TIMER_INST, &clockConfig);
@@ -150,27 +170,37 @@ static void wave_demo_set_frequency(uint32_t frequencyHz)
     DL_TimerG_setLoadValue(DAC_WAVE_TIMER_INST, counts - 1U);
     DL_TimerG_startCounter(DAC_WAVE_TIMER_INST);
     gActualFrequencyMilliHz = (uint32_t) (((uint64_t) WAVE_DEMO_TIMER_CLOCK_HZ * 1000U) /
-        ((uint64_t) prescale * counts * WAVE_DEMO_TABLE_LEN));
+        ((uint64_t) prescale * counts * tableLength));
+}
+
+static void wave_demo_apply(uint32_t vppMilliVolt, uint32_t frequencyHz,
+                            WaveDemo_Waveform waveform)
+{
+    uint32_t tableLength;
+
+    frequencyHz = wave_demo_clamp_frequency(frequencyHz);
+    tableLength = wave_demo_get_table_length(frequencyHz);
+
+    DL_TimerG_stopCounter(DAC_WAVE_TIMER_INST);
+    DL_DMA_disableChannel(DMA, DMA_DAC0_CHAN_ID);
+    wave_demo_update_buffer(vppMilliVolt, tableLength, waveform);
+    DL_DMA_setSrcAddr(DMA, DMA_DAC0_CHAN_ID, (uint32_t) &gWaveBuffer[0]);
+    DL_DMA_setTransferSize(DMA, DMA_DAC0_CHAN_ID, (uint16_t) tableLength);
+    DL_DMA_enableChannel(DMA, DMA_DAC0_CHAN_ID);
+    wave_demo_set_frequency(frequencyHz, tableLength);
 }
 
 void WaveDemo_Init(void)
 {
     gTimerPrescale = 0U;
-    wave_demo_update_buffer(1000U, WAVE_DEMO_SINE);
-
-    DL_DMA_setSrcAddr(DMA, DMA_DAC0_CHAN_ID, (uint32_t) &gWaveBuffer[0]);
     DL_DMA_setDestAddr(DMA, DMA_DAC0_CHAN_ID, (uint32_t) &(DAC0->DATA0));
-    DL_DMA_setTransferSize(DMA, DMA_DAC0_CHAN_ID, WAVE_DEMO_TABLE_LEN);
-    DL_DMA_enableChannel(DMA, DMA_DAC0_CHAN_ID);
-
-    wave_demo_set_frequency(1000U);
+    wave_demo_apply(1000U, 1000U, WAVE_DEMO_SINE);
 }
 
 void WaveDemo_Set(uint32_t vppMilliVolt, uint32_t frequencyHz,
                   WaveDemo_Waveform waveform)
 {
-    wave_demo_update_buffer(vppMilliVolt, waveform);
-    wave_demo_set_frequency(frequencyHz);
+    wave_demo_apply(vppMilliVolt, frequencyHz, waveform);
 }
 
 uint32_t WaveDemo_GetFrequencyMilliHz(void)

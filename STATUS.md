@@ -7,17 +7,59 @@
 当前入口：
 
 ```text
-source/hello_world.c -> WaveDemo_Init() / WaveDemo_Process()
+source/hello_world.c -> ADS8688Demo_Init() / ADS8688Demo_Process()
 ```
 
 当前行为：
 
 ```text
-主任务运行片内 DAC0 波形 demo，默认 PA15 连续输出 1000 mVpp、1 kHz 正弦波
-TIMG6 零事件经事件通道 2 触发 DAC FIFO，DMA_CH1 循环搬运 256 点波形缓冲区；
-触发频率按输出频率的 256 倍设置，并限制在 1 MS/s 以内
-THD、ADS8688、方波测频和 DAC8830 demo 保留，但当前不初始化或运行
+主任务运行 ADS8688 四通道手动轮询：CH1-CH4 依次发送 `MAN_Ch_n` 命令并读取 16 bit 转换结果，均配置为 `+-10.24 V`；CH5-CH8 关闭
+UART0（PA10/PA11，115200 8N1）上电异步输出 `ok`，随后每 64 个四通道采集帧输出 `samples:<CH1>,<CH2>,<CH3>,<CH4>` FireWater 电压帧；输出使用 TX 中断环形缓冲，不阻塞 GPIO 软件 SPI 采集循环
+ADS8688 使用 PA0=DAISY、PA1=SDO、PA8=SDI、PA9=SCLK、PB15=nCS、PB16=RST/PD；不使用硬件 SPI、AUTO_RST 自动扫描、DMA、片内 ADC、定时器或 DAC
+ADC、FFT、相位、THD、方波测频和 DAC demo 均保留，但当前不初始化或运行
 ```
+
+2026-07-28 已参考 `ADS8688_PORTING.md` 与 H750 参考工程迁移 ADS8688 已验证的
+四通道手动轮询方案：新增头文件内联的 `ADS8688_BLL`，以整数微伏完成 16 bit 原始码至电压的
+换算；`ADS8688Demo_API` 配置 CH1-CH4 为 `+-10.24 V`、关闭 CH5-CH8，并逐路执行
+`MAN_Ch_n` 后读取转换结果。当前入口已切至该 demo，UART0 先异步发送 `ok`，随后
+每 64 帧发送 `samples:ch1,ch2,ch3,ch4` FireWater 文本帧。保留软件 SPI 与 PB15
+开漏式 nCS 释放策略；未启用硬件 SPI、AUTO_RST 自动扫描或 DMA。本次未修改 SysConfig，
+未运行 SysConfig 生成、Debug 构建、烧录或硬件验收。
+
+2026-07-27 新增独立 `FFTMeasure_API/BLL/FML` 链路，不修改 `ADC_API` 的单帧
+采样和电压文本输出状态机。该链路使用 ADC0/PA25、TIMG0 与 DMA_CH0 完成三帧
+异步采样；每帧采集完成后才执行 FFT 和 UART 输出。粗测使用 1 MS/s 4096 点，
+精测使用 400 kS/s 4096 点，并使用 Hanning 窗、CMSIS-DSP Q15 CFFT、频谱峰值和
+三点抛物线插值；精测 bin 间隔约 97.7 Hz，最终量化到 100 Hz。最后一帧以 1 MS/s
+计算基波与三次谐波能量，识别正弦波或三角波。该识别修改尚未重新构建、烧录或以
+1/10/100 kHz 已知正弦/三角波信号上板验证。
+
+2026-07-27 已为 FFT 测频主任务完成 Debug 构建并通过 Horco CMSIS-DAP v2
+（VID:PID `faed:4873`）烧录。`FFT_MEASURE` 成功/失败行已改用 UART0 TX
+中断环形缓冲非阻塞发送，采集和 FFT 分析状态机不等待串口发送完成。OpenOCD
+报告 `Programming Finished`、`Verified OK` 和 `Resetting Target`；镜像为
+`build/Debug/MSPM0G3507.hex`，资源占用为 FLASH 47208 B（36.02%）、SRAM
+28520 B（87.04%）。SRAM 余量约 4.2 KiB，后续增加缓冲、深调用或大局部变量前
+必须重新评估栈余量。EIDE 后置 `Copy ELF` 仍因 Windows 缺少 `cp` 失败，但发生
+在 HEX 生成后，不影响本次编程、校验和复位。本次未在复位后监听 COM13，且尚未
+使用已知 1/10/100 kHz 信号验证 FFT 测量结果。
+
+2026-07-27 已为 ADC + DAC 主任务完成 Debug 构建并通过 Horco CMSIS-DAP v2
+（VID:PID `faed:4873`）烧录。ADC 单帧串口输出已改为 `unit=V`，每行格式为
+`序号,电压值`，按 VDDA=3.3 V 与 12 位满量程 4095 换算。OpenOCD 报告
+`Programming Finished`、`Verified OK` 和 `Resetting Target`；镜像为
+`build/Debug/MSPM0G3507.hex`，资源占用为 FLASH 15872 B（12.11%）、SRAM
+9808 B（29.93%）。EIDE 后置 `Copy ELF` 仍因 Windows 缺少 `cp` 失败，但发生
+在 HEX 生成后，不影响本次编程、校验和复位。尚未读取 UART0 的 ADC 帧或用
+示波器重新观察 PA15，二者仍待实物复测。
+
+2026-07-27 已修改 DAC 波形表策略以支持 10 kHz：原来固定 256 点/周期会将
+`WaveDemo_Set(1000U, 10000U, WAVE_DEMO_SINE)` 限制到 3906 Hz；现在超过
+3906 Hz 时自动缩短 DMA 循环表长，同时维持 DAC FIFO 触发不超过 1 MS/s。当前
+10 kHz 请求对应 100 点/周期、1 MS/s 触发，按 80 MHz TIMG6 时钟计算可精确输出
+10.000 kHz。该源码修改尚未重新构建、烧录或经示波器验证；目标板仍运行此前已
+烧录的版本。
 
 2026-07-24 DAC 初始 64 点版本通过 SDS2502X Plus 的 CH1 实测 PA15 输出：
 1× 探头、1 MΩ、DC 耦合、0.2 V/div，单次采集后原生读数连续 5 次一致，频率
@@ -143,7 +185,7 @@ THD 固件已完成 Debug 构建、烧录和上述单点实测。新增 `THD_API
 固件编译/链接: 成功
 生成镜像: build/Debug/MSPM0G3507.hex
 ADS8688 驱动: 已加入构建源列表并通过编译
-ADS8688 CH1 单通道 demo: 已编译/链接成功，待烧录和外部模块验证
+ADS8688 旧 CH1 单通道 demo: 曾编译/链接成功，已被当前四通道手动轮询 demo 替代
 方波测频模块: SysConfig 生成成功，全部源码编译/链接成功
 片内 DAC0 波形 demo: SysConfig 已生成，全部源码编译/链接成功，待烧录和示波器验证
 已知后置任务问题: EIDE Copy ELF 任务使用 `cp`，在 Windows 下会失败
@@ -166,6 +208,19 @@ ADS8688 CH1 单通道 demo: 已编译/链接成功，待烧录和外部模块验
 头文件早于 MSPM0 SDK 2.10 生成代码；现已将 SDK 2.10 的同名内联实现最小
 回补到项目 DriverLib 头文件。修复后按用户要求未自动重新编译，等待手动验证。
 
+2026-07-27 已从 H750 工程迁移双 ADC 同步采样相位测量模块：`DualADCPhase_FML`
+使用 ADC0 CH2/PA25、ADC1 CH2/PA17、TIMG0 双 ZERO_EVENT 通道、DMA_CH0 和
+DMA_CH2 完成 4096 点双路帧采集；`Phase_API` 先做 1 MS/s 发现帧，再选择近似
+整数周期的相干帧，`Phase_BLL` 以正交基波拟合计算 `phase(PA17)-phase(PA25)`。
+当前入口仍是 AD9910 10 kHz/1000 mVpp 主任务，未启用相位 API；本次已完成
+SysConfig 生成（0 error，2 个既有 DAC 引脚分配 warning），尚未编译、烧录或
+进行两路输入的硬件校准。相位模块与 ADC_API、FFTMeasure_API 和 THD_API 互斥。
+
+2026-07-27 UART0 接线诊断完成后，当前 `hello_world.c` 已切回双 ADC 相位测量主
+任务：调用 `Phase_API_Init()` 后持续调用 `Phase_API_Process()`。该任务测得结果按
+FireWater/VOFA 四列数值格式非阻塞发送：`phase_deg,frequency_hz,ch1_vpp_v,ch2_vpp_v`；
+ADC、DMA、TIMG0 的资源占用与 `ADC_API`、`FFTMeasure_API`、`THD_API` 互斥。
+
 ## 当前接线
 
 ### UART0
@@ -185,6 +240,18 @@ PA25 / ADC0 C2 -> 待测模拟信号
 GND            -> 信号地
 输入限制        -> 保持在 0 V 到 3.3 V 范围内
 ```
+
+### 双 ADC 相位测量输入
+
+```text
+PA25 / ADC0 CH2 <- CH1 / reference signal
+PA17 / ADC1 CH2 <- CH2 / measured signal
+GND             <- common signal ground
+Input range     <- both channels must remain within 0 V to 3.3 V
+```
+
+相位定义为 `phase(PA17) - phase(PA25)`；不可将双极性、负压或高于 3.3 V 的
+信号直接接入 PA25/PA17，必须先经偏置、限幅和保护模拟前端。
 
 ### 片内 DAC 波形输出
 
@@ -223,6 +290,12 @@ PB11 -> SDI
 PB12 -> SCLK
 ```
 
+2026-07-27 已从 `D:\CodeStudy\电赛\signal_project\h750_demo_project` 迁移 AD9910 驱动至 `source/HDL/AD9910.*` 和 `source/API/AD9910_API.*`。迁移内容包括 MSB first 串行寄存器写入、IO_UPDATE、Master Reset、单/并行 Profile、Profile 选择、RAM 三角/方波和 DRG 三角波；STM32 HAL GPIO 已替换为 MSPM0 DriverLib GPIO。默认使用 PB13、PB14、PA13、PA14、PA16、PB17、PB18、PB19，未修改 SysConfig 或当前 FFT + DAC 主入口。AD9910 模块接线、逻辑电平、SYSCLK/PLL 和 Vpp 标定仍待实物确认；本次未构建、烧录或硬件验证。
+
+2026-07-27 当前 `hello_world.c` 已切换为 AD9910 正弦输出主任务：`AD9910_output_sine(10000U, 1000U)`。该接口的 1000 mVpp 指继承 H750 参考板十倍模拟后级的目标输出端幅度，不是 AD9910 模块直接输出端标定值；当前修改尚未重新构建、烧录或用示波器确认。
+
+2026-07-27 AD9910 10 kHz / 1000 mVpp 主任务已完成 Debug 构建，生成 `build/Debug/MSPM0G3507.hex`，资源占用为 FLASH 13 KB（10.16%）、SRAM 1312 B（4.00%）。随后通过 Horco CMSIS-DAP v2（VID:PID `faed:4873`，序列号 `403183fe`）执行 `program ... verify reset exit` 失败：OpenOCD 可读取 SWD DPIDR `0x6ba02477`，但目标检查阶段无法读取 `0x00000000`，并报告 `Unable to reset target`。未出现 `Programming Finished`、`Verified` 或 `Resetting Target`，因此不能确认新镜像已写入；未执行解锁、Mass Erase、Factory Reset 或安全配置操作。EIDE 后置 `Copy ELF` 仍因 Windows 缺少 `cp` 失败，但发生在 HEX 生成后，独立于本次烧录失败。
+
 ### ADS8688 软件 SPI
 
 ```text
@@ -235,6 +308,22 @@ PB16 -> RST/PD
 ```
 
 以上 6 个信号脚集中在天猛星下方排针顶部的 2x4 区域；GPIO 由 ADS8688 软件驱动初始化。
+
+### AD9910 软件串行接口
+
+```text
+PB13 -> CSB
+PB14 -> SCLK
+PA13 -> SDIO
+PA14 -> IO_UPDATE
+PA16 -> MASTER_RESET
+PB17 -> PROFILE0
+PB18 -> PROFILE1
+PB19 -> PROFILE2
+GND  -> AD9910 GND
+```
+
+这些是迁移驱动的默认 GPIO，当前未由 SysConfig 分配。AD9910 模块实际接线、供电、IO 电平、SYSCLK/PLL 及模拟输出后级尚未核对。
 
 ### 用户 LED
 
@@ -250,10 +339,11 @@ PB22 -> 板载 LED，由 SysConfig 初始化；当前 DAC8830 demo 未使用
 | THD | 已构建、烧录、单点实测 | 4096 点粗测、2048 点精测、Q15 FFT、1～5 次功率积分；1 kHz 工况返回有效结果 |
 | VOFA 文本输出 | 之前已验证 | `WaveDemo_API` 输出数值型正弦数据 |
 | AD9833 | 已移植，之前已验证 | 默认 10 MHz 参考时钟，1 kHz 正弦 demo |
+| AD9910 | 已迁移，未构建/未硬件验证 | 默认 GPIO 软件串行接口；1 GHz SYSCLK 与 Vpp 标定继承 H750 参考板，必须按实物确认 |
 | ADC0 + DMA | 已构建、单点实测 | 最大4096点、运行时采样率；THD精测为2048点 |
 | FFT | 已构建、单点实测 | CMSIS-DSP Q15 2048 点 CFFT、谐波功率积分 |
 | DAC8830 | 已保留，当前不运行 | 可按需切回 OUTA 正弦 demo |
-| ADS8688 | 已保留，待硬件验证 | 软件 SPI 手动读取 CH1 的诊断 demo，当前主任务不运行 |
+| ADS8688 | 当前激活，待构建和硬件验证 | 软件 SPI 手动读取 CH1-CH4，`+-10.24 V`，UART0 FireWater 四列输出 |
 | 方波测频 | 已保留，待硬件标定 | PA12 输入；低/中频 0.5 Hz 步进，高频 10 Hz 步进；UART0 打印 |
 | 最终信号分离应用 | 尚未集成 | 需要结合 MSPM0 性能重新设计 API 状态机 |
 
@@ -327,8 +417,8 @@ EIDE 后置 `cp` 任务在 Windows 下会失败，但 hex 已成功生成。
 当前固件是模块验证 demo，不是最终电赛应用。
 UART 输出是阻塞式，不要放进高速采样循环。
 ADC 输入必须保持在 MSPM0 ADC 允许范围内。
-ADS8688 默认引脚为 PA0、PA1、PA8、PA9、PB15、PB16，当前只完成源码和构建验证，尚未证明外部模块供电、接线、量程和读数正确。
-首次烧录单通道固件后，实物只输出 `ads8688 demo boot`，说明异常发生在原 `ADS8688_Init()` 返回之前。当前诊断固件已拆分 GPIO、复位、寄存器写入和寄存器读回阶段输出，等待根据最后一条串口信息继续定位。
+ADS8688 默认引脚为 PA0、PA1、PA8、PA9、PB15、PB16。当前四通道版本仅完成源码迁移，尚未证明外部模块供电、接线、DAISY 接地、数字 IO 电平、量程和读数正确。
+历史单通道固件曾只输出 `ads8688 demo boot`，说明异常发生在旧 `ADS8688_Init()` 返回之前。该现象不能视为当前四通道版本的验收结论；新版本先用 `ok` 确认 UART0，再观察是否产生 `samples:` 帧。
 第一版阶段诊断固件仍只输出 boot，已进一步把 GPIO 初始化拆成 01-17 编号操作；等待根据最后一个编号定位具体 PINCM、锁存或方向寄存器访问。
 实物细分日志停在 `ads8688 gpio 16 cs output`。该日志是在操作前打印，只能说明下一条语句是 PB15 输出使能；器件头文件和 DriverLib 均支持 PB15，不能据此判定引脚或接线错误。已保留原接线，并加入 NMI/HardFault 串口诊断以确认 CPU 是否进入异常处理。
 进一步对照确认 PB15 主动输出高电平时 CPU 仍运行，但板载 UART 暂时不可用；PB15 拉低后 UART 恢复。nCS 已改为开漏式控制：低电平主动驱动，高电平释放为高阻并使用内部上拉，不改变原接线。
@@ -344,7 +434,7 @@ MSPM0G3507 没有 FPU，浮点计算要谨慎使用。
 1. 用校准信号源依次输入 1 Hz、10 Hz、1 kHz、10 kHz、100 kHz、1 MHz，记录测频误差和量程切换稳定性。
 2. 用示波器确认 DAC8830 OUTA 正弦的实际幅度和频率，并记录结果。
 3. 决定最终信号题输出使用 DAC8830 还是 AD9833，或两者各自承担不同角色。
-4. 按实际 ADS8688 模块接线核对 PA0、PA1、PA8、PA9、PB15、PB16，先用诊断固件确认是否出现 `fault nmi ...` 或 `fault hardfault`，再观察 CH1 raw code 是否随输入变化。
+4. 刷新 EIDE 源文件列表并构建 ADS8688 四通道版本；按实际模块接线核对 PA0、PA1、PA8、PA9、PB15、PB16、DAISY 接地和逻辑电平，再观察 `samples:` 四列是否按 CH1-CH4 顺序随不同直流输入变化。
 5. 增加一个集中配置或编译开关，用于选择当前激活 demo。
 6. 用已知频率输入重新验证 ADC/FFT 误差。
 7. 在单模块都稳定后，再设计最终信号分离 API 状态机。

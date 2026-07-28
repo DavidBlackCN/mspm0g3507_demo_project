@@ -1,4 +1,4 @@
-#include "API/WaveDemo_API.h"
+#include "API/ADS8688Demo_API.h"
 #include "FML/USART_FML.h"
 #include "ti_msp_dl_config.h"
 
@@ -30,7 +30,7 @@ void NMI_Handler(void)
             break;
     }
 
-    (void) Usart_Send_Computer(message);
+    (void)Usart_Send_Computer(message);
     while (1) {
         __NOP();
     }
@@ -38,7 +38,7 @@ void NMI_Handler(void)
 
 void HardFault_Handler(void)
 {
-    (void) Usart_Send_Computer("fault hardfault\r\n");
+    (void)Usart_Send_Computer("fault hardfault\r\n");
     while (1) {
         __NOP();
     }
@@ -47,9 +47,9 @@ void HardFault_Handler(void)
 int main(void)
 {
     SYSCFG_DL_init();
-    WaveDemo_Init();
+    ADS8688Demo_Init();
 
     while (1) {
-        WaveDemo_Process();
+        ADS8688Demo_Process();
     }
 }

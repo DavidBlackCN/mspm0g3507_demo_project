@@ -2,7 +2,7 @@
 
 本仓库是面向电赛信号题的 MSPM0G3507 基础固件项目。当前目标开发板是立创天猛星 MSPM0G3507，不是旧 README 中提到的模板板卡。
 
-当前固件入口是片内 DAC 波形 demo：DAC0 通过 PA15 输出默认 1000 mVpp、1 kHz 正弦波，TIMG6、DAC FIFO 和 DMA_CH1 连续运行。THD、ADS8688、测频和其他 demo 均保留，但当前主任务不初始化或运行它们。
+当前固件入口是 ADS8688 四通道手动轮询 demo：通过 GPIO 软件 SPI 依次对 CH1-CH4 下发 `MAN_Ch_n` 命令、读取 16 bit 转换结果，并经 UART0 输出 FireWater 格式的电压帧。该 demo 不使用硬件 SPI、AUTO_RST 自动扫描、DMA 或片内 ADC；其他 demo 均保留但当前不运行。
 
 ## 硬件目标
 
@@ -20,14 +20,14 @@ SDK 风格: TI DriverLib / SysConfig 生成初始化代码
 
 ```c
 SYSCFG_DL_init();
-WaveDemo_Init();
+ADS8688Demo_Init();
 
 while (1) {
-    WaveDemo_Process();
+    ADS8688Demo_Process();
 }
 ```
 
-默认输出为 PA15 的 1000 mVpp、1 kHz 正弦波；切换 Vpp、频率或波形使用 `WaveDemo_Set()`。THD 的 UART 命令实现仍保留在 `THD_API`，但当前不响应命令。
+上电先异步输出 `ok`，随后输出 `samples:ch1,ch2,ch3,ch4`。CH1-CH4 均配置为 `+-10.24 V`，电压按 `code / 65536` 换算；UART0 是 PA10/PA11、115200 8N1，输出每 64 个四通道采集帧节流一次。THD 的 UART 命令实现仍保留在 `THD_API`，但当前不响应命令。
 
 ## 项目结构
 
@@ -57,10 +57,13 @@ HDL: 封装 AD9833、DAC8830 等外部芯片
 | THD 测量 | `API/THD_API.*`, `BLL/THD_BLL.*`, `FML/ADC_FML.*`, `FML/FFT_FML.*` | 已保留，当前主任务不运行 |
 | 片内 DAC 波形输出 | `API/WaveDemo_API.*` | 当前激活；默认 1 kHz、1000 mVpp 正弦波 |
 | AD9833 DDS | `HDL/MySPI.*`, `HDL/AD9833.*`, `API/AD9833Demo_API.*` | 已移植，之前验证过 1 kHz 正弦 |
+| AD9910 DDS | `HDL/AD9910.*`, `API/AD9910_API.*` | 已从 H750 工程迁移，当前主任务不运行，待构建和硬件验证 |
 | ADC 帧采样 | `FML/ADC_FML.*`, `BLL/ADC_BLL.*`, `API/ADC_API.*` | 已实现单帧采样 |
+| FFT 粗测/精测频率 | `FML/FFTMeasure_FML.*`, `BLL/FFTMeasure_BLL.*`, `API/FFTMeasure_API.*` | 当前激活；1–100 kHz，100 Hz 输出步进 |
 | FFT 频谱 | `FML/FFT_FML.*`, `BLL/FFT_BLL.*` | CMSIS-DSP Q15 2048 点 CFFT |
+| 双 ADC 相位测量 | `FML/DualADCPhase_FML.*`, `BLL/Phase_BLL.*`, `API/Phase_API.*` | 已移植，默认不启用；ADC0/PA25 与 ADC1/PA17 同步采样 |
 | DAC8830 输出 | `HDL/DAC8830_SPI.*`, `HDL/DAC8830.*`, `API/DAC8830Demo_API.*` | 已保留，当前主任务不运行 |
-| ADS8688 采集 | `HDL/ADS8688.*`, `API/ADS8688Demo_API.*` | 已保留，当前主任务不运行 |
+| ADS8688 采集 | `HDL/ADS8688.*`, `BLL/ADS8688_BLL.h`, `API/ADS8688Demo_API.*` | 当前激活；CH1-CH4 手动轮询，待硬件验证 |
 | 方波测频 | `FML/Frequency_FML.*`, `BLL/Frequency_BLL.*`, `API/Frequency_API.*` | 已保留，PA12 输入并通过 UART 打印 |
 
 ## 引脚表
@@ -82,6 +85,17 @@ PA25 / ADC0 C2 -> 待测模拟信号
 GND            -> 信号地
 输入范围        -> 0 V 到 3.3 V
 ```
+
+### 双 ADC 相位测量
+
+```text
+PA25 / ADC0 CH2 <- 通道 1 / 参考信号
+PA17 / ADC1 CH2 <- 通道 2 / 被测信号
+GND             <- 两路信号公共地
+输入范围         -> 两路均必须保持 0 V 到 3.3 V
+```
+
+相位正方向为 `PA17 - PA25`。相位任务与 `ADC_API`、`FFTMeasure_API`、`THD_API` 互斥，因为它们共用 ADC0、TIMG0 和 DMA_CH0；调用和模拟前端要求见 `PHASE_MEASUREMENT.md`。
 
 ### 片内 DAC 波形输出
 
@@ -143,7 +157,23 @@ GND  -> ADS8688 GND
 VCC  -> 按 ADS8688 模块要求供电，并确认逻辑电平兼容 MSPM0
 ```
 
-这 6 个信号脚避开当前 UART、ADC、测频、LED、AD9833、DAC8830 和 HFXT 引脚。默认 ADS8688 demo 只启用 CH1，关闭 CH0 和 CH2-CH7，并把 CH1 量程设为 `0.625*Vref` 后使用手动通道模式读取。如果实际接线不同，集中修改 `source/HDL/ADS8688.h` 顶部引脚宏即可。
+这 6 个信号脚避开当前 UART、ADC、测频、LED、AD9833、DAC8830 和 HFXT 引脚。默认 ADS8688 demo 启用 CH1-CH4、关闭 CH5-CH8，并把 CH1-CH4 配为 `+-10.24 V`，依次使用手动通道模式读取。它输出 `samples:<CH1>,<CH2>,<CH3>,<CH4>`，可在 VOFA+ 中选择文本 FireWater 观察；不要把未通过实物验收的 AUTO_RST 自动扫描接回主链路。如果实际接线不同，集中修改 `source/HDL/ADS8688.h` 顶部引脚宏即可。
+
+### AD9910 软件串行接口
+
+```text
+PB13 -> AD9910 CSB
+PB14 -> AD9910 SCLK
+PA13 -> AD9910 SDIO
+PA14 -> AD9910 IO_UPDATE
+PA16 -> AD9910 MASTER_RESET
+PB17 -> AD9910 PROFILE0
+PB18 -> AD9910 PROFILE1
+PB19 -> AD9910 PROFILE2
+GND  -> AD9910 GND
+```
+
+该组为迁移驱动的默认 GPIO，当前不由 SysConfig 分配，且与当前 FFT + DAC 主任务的已用 GPIO 不冲突。AD9910 模块的供电、数字 IO 电平、参考时钟/PLL 配置及模拟输出后级必须以实物和数据手册为准；`AD9910_SYSCLK_HZ`、`AD9910_OUTPUT_FULL_SCALE_MVPP` 与 `AD9910_OUTPUT_AMPLIFIER_GAIN` 位于 `source/HDL/AD9910_Constants.h`，H750 工程的默认值尚未在本板校准。
 
 ## 构建
 
@@ -192,10 +222,21 @@ DAC8830Demo_Process();
 ADC_API_Init();
 ADC_API_Process();
 
+// ADC DMA 两帧的 FFT 粗测 + 精测，UART 输出 100 Hz 步进频率
+FFTMeasure_API_Init();
+FFTMeasure_API_Process();
+
+// 双 ADC 同步采样相位测量：完成一次发现帧和相干帧后输出结果
+Phase_API_Init();
+Phase_API_Process();
+
 // AD9833 固定 1 kHz 输出
 AD9833Demo_Init();
 
-// ADS8688 手动读取 CH1，串口打印 raw code
+// AD9910 单 Profile 正弦输出，幅度为模块直接输出端的 mVpp
+AD9910_API_StartWaveform(AD9910_API_WAVE_SINE, 1000000U, 500U);
+
+// ADS8688 手动读取 CH1-CH4，串口输出 FireWater 电压帧
 ADS8688Demo_Init();
 ADS8688Demo_Process();
 

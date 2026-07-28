@@ -22,7 +22,7 @@ PA12 方波频率测量，范围 1 Hz-1 MHz
 当前激活固件：
 
 ```text
-DAC demo: PA15/DAC0 经 TIMG6、DAC FIFO 和 DMA_CH1 连续输出默认 1000 mVpp、1 kHz 正弦波
+FFT measure + DAC demo: ADC0 从 PA25 连续完成 4096 点粗测和 4096 点精测，均使用 Hanning 加窗 Q15 FFT；测量范围 1 kHz–100 kHz，结果按 100 Hz 步进经 UART0 输出。同时 PA15/DAC0 经 TIMG6、DAC FIFO 和 DMA_CH1 持续输出波形
 ```
 
 ## 2. 分层规则
@@ -54,21 +54,21 @@ HDL 负责外部芯片和它们专用的软件 SPI 引脚。
 当前入口：
 
 ```c
-#include "API/WaveDemo_API.h"
+#include "API/Phase_API.h"
 #include "ti_msp_dl_config.h"
 
 int main(void)
 {
     SYSCFG_DL_init();
-    WaveDemo_Init();
+    Phase_API_Init();
 
     while (1) {
-        WaveDemo_Process();
+        Phase_API_Process();
     }
 }
 ```
 
-切换 demo 时，只修改 API 头文件和 init/process 调用。不要删除暂时不用的模块。
+相位任务完成发现帧、相干帧和非阻塞结果发送后停止。切换 demo 时，只修改 API 头文件和 init/process 调用。不要删除暂时不用的模块。
 
 ## 4. 硬件初始化现状
 
@@ -113,7 +113,7 @@ WaveDemo_Set(1000U, 500U, WAVE_DEMO_SQUARE);
 WaveDemo_Set(3300U, 50U, WAVE_DEMO_TRIANGLE);
 ```
 
-每周期 256 个 DAC 更新点；参数范围为 0–3300 mVpp、1–3906 Hz，运行时 TIMG6 触发频率为 `输出频率 × 256`，并限制在 1 MS/s 以内。`WaveDemo_GetFrequencyMilliHz()` 返回定时器分频取整后的实际频率（mHz）。波形/Vpp 更新只重写 DMA_CH1 的循环源缓冲区，不停止 DMA；由于 DMA 同时读取该缓冲区，切换附近可有一个过渡周期，不能将它当作相位连续或无毛刺切换。
+在 1–3906 Hz 范围内，每周期使用 256 个 DAC 更新点；更高频率会自动减少循环表长，保持 DAC FIFO 触发不超过 1 MS/s，最低为每周期 16 点。参数范围为 0–3300 mVpp、1–62500 Hz；例如 10 kHz 使用 100 点/周期和 1 MS/s 触发。`WaveDemo_GetFrequencyMilliHz()` 返回定时器分频取整后的实际频率（mHz）。波形/Vpp/频率更新会短暂停止 TIMG6 和 DMA_CH1 后重装循环表，因此不能将切换当作相位连续或无毛刺切换；高频下的波形平滑度会随每周期采样点减少而下降。
 
 当前调试阶段没有启用低功耗 standby 策略，目的是避免 SWD/MEM-AP 访问异常。
 
@@ -274,19 +274,70 @@ PB16 -> ADS8688 RST/PD
 ADS8688_Init();
 ADS8688_WriteProgramRegister(addr, data);
 ADS8688_ReadProgramRegister(addr);
-ADS8688_SetChannelRange(channel, ADS8688_RANGE_BIPOLAR_0_625_VREF);
+ADS8688_SetChannelRange(channel, ADS8688_RANGE_BIPOLAR_10V24);
 ADS8688_EnterAutoRstMode();
 ADS8688_ReadAutoRstData(buffer, 8);
 ADS8688_ReadManualChannel(channel);
+ADS8688_ReadManualChannels(buffer, 4);
 ```
 
-`ADS8688Demo_API` 默认只启用 CH1，关闭 CH0 和 CH2-CH7，把 CH1 量程设为 `0.625*Vref`，然后使用手动通道模式读取并通过 UART 打印一个 raw code。当前主入口已激活该 demo，每约 100 ms 输出一行数据。底层驱动的 AUTO_RST 自动扫描和其他通道接口仍然保留。
+`ADS8688Demo_API` 启用 CH1-CH4、关闭 CH5-CH8，并将 CH1-CH4 均设为 `+-10.24 V`。每个采集帧都依次下发 `MAN_Ch_0` 到 `MAN_Ch_3`，再读取对应 16 bit 转换结果；每 64 帧通过 UART0 的 TX 中断环形缓冲异步输出一行 `samples:<CH1>,<CH2>,<CH3>,<CH4>`。电压按 `code / 65536` 换算，格式可直接用于 VOFA+ 文本 FireWater。底层驱动的 AUTO_RST 自动扫描接口仍然保留，但未通过实物验收，不应接入当前应用主链路。
 
-初始化期间会依次输出 GPIO、复位、寄存器写入和寄存器读回阶段信息。若串口在某一阶段停止，最后一条完整信息可用于区分 GPIO 访问、复位时序、SPI 写入和 SDO 读取问题。
+初始化会完成 GPIO、复位、通道关闭和量程寄存器配置，再异步输出 `ok`。若只收到 `ok` 而没有 `samples:`，优先检查 ADS8688 供电、DAISY 是否接地、SDO 电平兼容性和 PA0/PA1/PA8/PA9/PB15/PB16 接线。
 
 注意：ADS8688 是外部高压输入 ADC 模块，测试前必须确认模块供电、模拟输入量程、GND 共地、数字 IO 电平和通道输入没有超过模块允许范围。
 
-## 9. 方波测频说明
+## 9. AD9910 使用说明
+
+相关文件：
+
+```text
+source/HDL/AD9910.c
+source/HDL/AD9910.h
+source/HDL/AD9910_Constants.h
+source/API/AD9910_API.c
+source/API/AD9910_API.h
+```
+
+驱动从 `h750_demo_project` 迁移，已替换 STM32 HAL GPIO 调用为 MSPM0 DriverLib 软件串行 GPIO 时序。默认接线为：
+
+```text
+PB13 -> AD9910 CSB
+PB14 -> AD9910 SCLK
+PA13 -> AD9910 SDIO
+PA14 -> AD9910 IO_UPDATE
+PA16 -> AD9910 MASTER_RESET
+PB17 -> AD9910 PROFILE0
+PB18 -> AD9910 PROFILE1
+PB19 -> AD9910 PROFILE2
+GND  -> AD9910 GND
+```
+
+这些 GPIO 由 `AD9910_GPIO_Init()` 配置，不修改 SysConfig，也不在当前 `hello_world.c` 中自动初始化。调用前必须确认 AD9910 模块的供电、GND 共地、控制 IO 电平兼容性、SYSCLK/PLL 和模拟输出链路；MSPM0 GPIO 仅可接收或驱动符合其 3.3 V IO 规格的信号。
+
+基础单 Profile 正弦接口：
+
+```c
+AD9910_API_Status status;
+
+status = AD9910_API_StartWaveform(AD9910_API_WAVE_SINE,
+                                  1000000U,
+                                  500U);
+```
+
+第三个参数是 AD9910 模块直接输出端的目标 mVpp。正弦波也可使用原始 14 bit ASF 码：
+
+```c
+AD9910_API_StartSineByAmplitudeCode(1000000U, 0x2000U);
+```
+
+驱动还保留 Profile 选择、RAM 三角波/方波和 DRG 三角波接口。RAM 波形通过软件串行口写入，调用时间明显长于单 Profile 更新，不应放入中断或高速采样路径。
+
+`source/HDL/AD9910_Constants.h` 中的 `AD9910_SYSCLK_HZ=1000000000`、`AD9910_OUTPUT_FULL_SCALE_MVPP=7200` 和十倍后级参数继承自 H750 参考板，只能作为待验证的默认值。实际模块 SYSCLK/PLL 或输出后级不同会导致频率或 Vpp 换算不准，需先按实物重新配置、校准并用示波器确认。
+
+当前状态仅为源码迁移完成，尚未构建、烧录或进行硬件验证；切换主任务前需先核对该组接线与当前已连接外设没有冲突。
+
+## 10. 方波测频说明
 
 相关文件：
 
@@ -355,7 +406,7 @@ frequency=100000.000 Hz mode=gated
 frequency=invalid mode=capture
 ```
 
-## 10. ADC 采样说明
+## 11. ADC 采样说明
 
 相关文件：
 
@@ -384,7 +435,38 @@ DMA:         CH0, ADCMEM0 -> SRAM
 
 UART 无法实时承载 2 MSPS 连续数据流。打印必须发生在采样停止之后。
 
-## 11. FFT 说明
+## 11.1 FFT 粗测和精测频率
+
+相关文件：
+
+```text
+source/FML/FFTMeasure_FML.c
+source/FML/FFTMeasure_FML.h
+source/BLL/FFTMeasure_BLL.c
+source/BLL/FFTMeasure_BLL.h
+source/API/FFTMeasure_API.c
+source/API/FFTMeasure_API.h
+```
+
+该模块独立于 `ADC_API` 的单帧文本输出状态机，但复用 `ADC_FML` 的 ADC0、TIMG0 和 DMA_CH0。因此不能与 `ADC_API`、`THD_API` 同时运行。当前流程为：
+
+```text
+粗测：4096 点，1 MS/s，Hanning 窗 + Q15 4096 点 CFFT，定位 1 kHz–100 kHz 峰值
+精测：4096 点，400 kS/s，Hanning 窗 + Q15 4096 点 CFFT，在粗测值 ±1.5 kHz 内搜索峰值
+波形识别：4096 点，1 MS/s，Hanning 窗 + Q15 4096 点 CFFT；比较基波与三次谐波能量
+输出：三点抛物线插值后的频率按 100 Hz 步进量化，再输出正弦或三角波识别结果
+```
+
+精测 FFT 的原始 bin 间隔约为 97.7 Hz，满足 100 Hz 输出分辨率。测量完成后 UART0 输出示例：
+
+```text
+frequency=10000 Hz
+waveform=sine
+```
+
+频率行是按 100 Hz 步进量化后的最终频率；波形行来自最后一帧 FFT 中基波与三次谐波能量的比较，当前只识别 `sine` 和 `triangle`，未满足条件时输出 `unknown`。频率和波形行通过 UART0 TX 中断环形缓冲非阻塞发送，采集和 FFT 分析路径不等待串口完成。当前仅完成源码实现，仍需用已知 1 kHz、10 kHz、100 kHz 的正弦和三角波输入进行构建和上板验证。
+
+## 12. FFT 说明
 
 相关文件：
 
@@ -416,7 +498,7 @@ MSPM0G3507 是 Cortex-M0+，没有硬件 FPU。后续如果完整 FFT 性能不�
 用编译开关控制调试打印
 ```
 
-## 12. THD USB-to-TTL 使用方法
+## 13. THD USB-to-TTL 使用方法
 
 接线：
 
@@ -445,7 +527,7 @@ python .\Tools\serial_tool.py --port COM6 --command "wave"
 
 当前命令：`help`、`version`、`status`、`measure`、`result`、`harmonics`、`wave` 和 `abort`。测量期间再次发 `measure` 会返回 busy；`abort` 仅停止正在进行的 ADC 帧。
 
-## 13. 新功能开发流程
+## 14. 新功能开发流程
 
 建议按这个顺序添加新功能：
 
@@ -457,7 +539,29 @@ python .\Tools\serial_tool.py --port COM6 --command "wave"
 
 在新模块通过 UART、VOFA、示波器或逻辑分析仪验证之前，不要急着把它混入最终 ADC/FFT/DAC 集成流程。
 
-## 14. 自动编译、烧录与 USB 串口
+## 15. 双 ADC 同步相位测量
+
+双 ADC 相位测量模块位于 `source/FML/DualADCPhase_FML.*`、
+`source/BLL/Phase_BLL.*` 和 `source/API/Phase_API.*`。它使用 ADC0 CH2 /
+PA25 采集通道 1 参考信号，使用 ADC1 CH2 / PA17 采集通道 2 被测信号；
+TIMG0 的同一 ZERO_EVENT 通过两个事件通道同步触发两路 ADC，DMA_CH0 和
+DMA_CH2 分别搬运两路数据。
+
+接线要求：两路信号与开发板共地，且 PA25、PA17 输入均必须为 0 V 到
+3.3 V。负压、双极性或超过 3.3 V 的源必须先经过偏置、限幅和保护前端，
+不能直接连接到 MCU ADC。结果定义为 `phase(PA17) - phase(PA25)`，范围
+`(-180, 180]` 度。
+
+任务先以 1 MS/s 同步采样一帧发现频率，再选取接近整数周期的可实现采样
+率采集相干帧，对两路基波做正交拟合。当前 API 一次输出一个结果，UART0
+以 VOFA CSV 格式非阻塞发送：`phase_deg,frequency_hz,ch1_vpp_v,ch2_vpp_v`；
+TX 环形缓冲区暂满时保留结果并由主循环重试。调用方法、错误数值和互斥资源见
+`PHASE_MEASUREMENT.md`。
+相位模块与 `ADC_API`、`FFTMeasure_API` 和 `THD_API` 互斥，不能同时运行。
+模拟前端相位误差尚未标定，必须先将同一信号同时接入两路做零相位校准，再
+开展板级精度验证。
+
+## 16. 自动编译、烧录与 USB 串口
 
 仓库根目录 `Tools/` 已提供 EIDE 构建、CMSIS-DAP/OpenOCD 烧录和 UART0 串口脚本。首次使用时复制 `Tools/config/local.ps1.example` 为 Git 忽略的 `Tools/config/local.ps1`，并填写本机工具路径。
 

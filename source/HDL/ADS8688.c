@@ -142,7 +142,6 @@ void ADS8688_WriteProgramRegister(uint8_t address, uint8_t data)
     ads8688_cs_low();
     ads8688_spi_write_byte((uint8_t) ((address << 1U) | 0x01U));
     ads8688_spi_write_byte(data);
-    (void) ads8688_spi_read_byte();
     ads8688_cs_high();
 }
 
@@ -247,4 +246,20 @@ uint16_t ADS8688_ReadManualChannel(uint8_t channel)
 {
     ADS8688_SelectManualChannel(channel);
     return ADS8688_ReadManualData();
+}
+
+uint8_t ADS8688_ReadManualChannels(uint16_t *outputData, uint8_t channelCount)
+{
+    if (outputData == 0 || channelCount == 0U) {
+        return 0U;
+    }
+    if (channelCount > ADS8688_CHANNEL_COUNT) {
+        channelCount = ADS8688_CHANNEL_COUNT;
+    }
+
+    for (uint8_t channel = 0U; channel < channelCount; channel++) {
+        outputData[channel] = ADS8688_ReadManualChannel(channel);
+    }
+
+    return channelCount;
 }

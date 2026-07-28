@@ -1,5 +1,7 @@
 #include "FML/ADC_FML.h"
 
+#include "FML/DualADCPhase_FML.h"
+
 #include "ti_msp_dl_config.h"
 
 static volatile uint16_t gAdcRawBuffer[ADC_FML_MAX_FRAME_LENGTH];
@@ -123,6 +125,10 @@ float ADC_FML_RawToVoltage(uint16_t raw)
 
 void ADC12_0_INST_IRQHandler(void)
 {
+    if (DualADCPhase_FML_OnAdc0Interrupt()) {
+        return;
+    }
+
     switch (DL_ADC12_getPendingInterrupt(ADC12_0_INST)) {
         case DL_ADC12_IIDX_DMA_DONE:
             if (gAdcSampling) {

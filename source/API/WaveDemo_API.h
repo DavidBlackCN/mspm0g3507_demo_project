@@ -14,9 +14,11 @@ void WaveDemo_Init(void);
 
 /*
  * vppMilliVolt is limited to 0..3300 mV (VDDA reference).
- * 256 DAC updates are emitted per cycle; frequencyHz is limited to 1..3906 Hz
- * so the external DAC trigger does not exceed 1 MS/s. Shape/Vpp updates rewrite only the
- * repeating DMA source buffer; DMA_CH1 remains enabled during the update.
+ * The DMA waveform uses 256 samples per cycle through 3906 Hz. Above that,
+ * it automatically reduces to no fewer than 16 samples per cycle to keep the
+ * DAC FIFO trigger at or below 1 MS/s; frequencyHz is limited to 1..62500 Hz.
+ * Updating the waveform briefly stops TIMG6 and DMA_CH1, so it is not phase
+ * continuous or glitch-free.
  */
 void WaveDemo_Set(uint32_t vppMilliVolt, uint32_t frequencyHz,
                   WaveDemo_Waveform waveform);

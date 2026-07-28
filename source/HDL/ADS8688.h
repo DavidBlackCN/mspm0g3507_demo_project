@@ -62,11 +62,11 @@
 #define ADS8688_REG_RANGE_CH0    (0x05U)
 
 typedef enum {
-    ADS8688_RANGE_BIPOLAR_2_5_VREF = 0x00U,
-    ADS8688_RANGE_BIPOLAR_1_25_VREF = 0x01U,
-    ADS8688_RANGE_BIPOLAR_0_625_VREF = 0x02U,
-    ADS8688_RANGE_UNIPOLAR_2_5_VREF = 0x03U,
-    ADS8688_RANGE_UNIPOLAR_1_25_VREF = 0x04U
+    ADS8688_RANGE_BIPOLAR_10V24 = 0x00U,
+    ADS8688_RANGE_BIPOLAR_5V12 = 0x01U,
+    ADS8688_RANGE_BIPOLAR_2V56 = 0x02U,
+    ADS8688_RANGE_UNIPOLAR_10V24 = 0x03U,
+    ADS8688_RANGE_UNIPOLAR_5V12 = 0x04U
 } ADS8688_Range;
 
 void ADS8688_GPIO_Init(void);
@@ -83,5 +83,6 @@ void ADS8688_SelectManualChannel(uint8_t channel);
 uint16_t ADS8688_ReadManualData(void);
 uint8_t ADS8688_ReadAutoRstData(uint16_t *outputData, uint8_t channelCount);
 uint16_t ADS8688_ReadManualChannel(uint8_t channel);
+uint8_t ADS8688_ReadManualChannels(uint16_t *outputData, uint8_t channelCount);
 
 #endif

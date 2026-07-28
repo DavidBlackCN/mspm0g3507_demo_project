@@ -110,6 +110,7 @@ bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
 #define TIMER_0_INST_INT_IRQN                                   (TIMG0_INT_IRQn)
 #define TIMER_0_INST_LOAD_VALUE                                            (19U)
 #define TIMER_0_INST_PUB_0_CH                                                (1)
+#define TIMER_0_INST_PUB_1_CH                                                (3)
 /* Defines for FREQ_GATE */
 #define FREQ_GATE_INST                                                   (TIMG7)
 #define FREQ_GATE_INST_IRQHandler                               TIMG7_IRQHandler
@@ -158,11 +159,27 @@ bool SYSCFG_DL_SYSCTL_SYSPLL_init(void);
 #define GPIO_ADC12_0_IOMUX_C2                                    (IOMUX_PINCM55)
 #define GPIO_ADC12_0_IOMUX_C2_FUNC                (IOMUX_PINCM55_PF_UNCONNECTED)
 
+/* Defines for ADC12_1 */
+#define ADC12_1_INST                                                        ADC1
+#define ADC12_1_INST_IRQHandler                                  ADC1_IRQHandler
+#define ADC12_1_INST_INT_IRQN                                    (ADC1_INT_IRQn)
+#define ADC12_1_ADCMEM_0                                      DL_ADC12_MEM_IDX_0
+#define ADC12_1_ADCMEM_0_REF                     DL_ADC12_REFERENCE_VOLTAGE_VDDA
+#define ADC12_1_ADCMEM_0_REF_VOLTAGE_V                                       3.3
+#define ADC12_1_INST_SUB_CH                                                  (3)
+#define GPIO_ADC12_1_C2_PORT                                               GPIOA
+#define GPIO_ADC12_1_C2_PIN                                       DL_GPIO_PIN_17
+#define GPIO_ADC12_1_IOMUX_C2                                    (IOMUX_PINCM39)
+#define GPIO_ADC12_1_IOMUX_C2_FUNC                (IOMUX_PINCM39_PF_UNCONNECTED)
+
 
 
 /* Defines for DMA_CH0 */
 #define DMA_CH0_CHAN_ID                                                      (0)
 #define ADC12_0_INST_DMA_TRIGGER                      (DMA_ADC0_EVT_GEN_BD_TRIG)
+/* Defines for DMA_ADC1 */
+#define DMA_ADC1_CHAN_ID                                                     (2)
+#define ADC12_1_INST_DMA_TRIGGER                      (DMA_ADC1_EVT_GEN_BD_TRIG)
 /* Defines for DMA_DAC0 */
 #define DMA_DAC0_CHAN_ID                                                     (1)
 #define DAC12_INST_DMA_TRIGGER                          (DMA_DAC0_EVT_BD_1_TRIG)
@@ -200,6 +217,7 @@ void SYSCFG_DL_FREQ_GATE_init(void);
 void SYSCFG_DL_DAC_WAVE_TIMER_init(void);
 void SYSCFG_DL_UART_0_init(void);
 void SYSCFG_DL_ADC12_0_init(void);
+void SYSCFG_DL_ADC12_1_init(void);
 void SYSCFG_DL_DMA_init(void);
 
 void SYSCFG_DL_DAC12_init(void);
